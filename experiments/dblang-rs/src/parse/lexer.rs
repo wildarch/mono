@@ -150,21 +150,7 @@ pub struct Token<'a> {
     pub body: &'a str,
 }
 
-/// An error encountered while lexing.
-#[derive(Clone, Debug)]
-pub struct LexError {
-    pub loc: Loc,
-    pub message: String,
-}
-
-impl fmt::Display for LexError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for LexError {}
-
+type LexError = super::ParseError;
 type LexResult<T> = Result<T, LexError>;
 
 /// Lexes `source`, appending tokens to `tokens`. `start` is the position of

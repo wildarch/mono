@@ -1,3 +1,5 @@
+use std::fmt;
+
 #[repr(u32)]
 #[derive(Clone, Copy, Debug)]
 pub enum BasicType {
@@ -10,11 +12,13 @@ pub enum BasicType {
     I32,
     I64,
     I128,
+    Isize,
     U8,
     U16,
     U32,
     U64,
     U128,
+    Usize,
     F32,
     F64,
     // Compound/nested types
@@ -40,5 +44,14 @@ impl Type {
 
     pub fn void() -> Type {
         Type::basic(BasicType::Void)
+    }
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for _ in 0..self.pointer_depth {
+            f.write_str("*")?;
+        }
+        write!(f, "{:?}", self.basic_type)
     }
 }

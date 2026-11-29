@@ -82,10 +82,14 @@ OPS = [
     Op("BitNot", [
         OpField("input", "Value"),
     ]),
+    Op("Neg", [
+        OpField("input", "Value"),
+    ]),
     binop("Add"),
     binop("Sub"),
     binop("Mul"),
     binop("Div"),
+    binop("Rem"),
     binop("BitAnd"),
     binop("BitOr"),
     binop("BitXor"),

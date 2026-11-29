@@ -1,3 +1,5 @@
+use std::fmt;
+
 mod def;
 mod generated;
 mod loc;
@@ -65,6 +67,7 @@ pub enum Const {
     U128(u128),
     F32(f32),
     F64(f64),
+    // TODO: bytes ref
 }
 
 pub struct SourceFile {
@@ -133,6 +136,25 @@ impl RegionContext {
         self.blocks.push(Block { ops: Vec::new() });
         BlockRef { offset }
     }
+
+    /// Prints all blocks and their operations, for debugging and tests.
+    pub fn dump(&self) -> String {
+        let mut out = String::new();
+        for (block_idx, block) in self.blocks.iter().enumerate() {
+            out += &format!("^{block_idx}:\n");
+            for value in &block.ops {
+                let op = &self.ops[value.offset as usize];
+                if matches!(op.result_type.basic_type, BasicType::Void)
+                    && op.result_type.pointer_depth == 0
+                {
+                    out += &format!("  {:?}\n", op.kind);
+                } else {
+                    out += &format!("  {value:?} = {:?} : {}\n", op.kind, op.result_type);
+                }
+            }
+        }
+        out
+    }
 }
 
 pub struct OpBuilder<'a> {
@@ -143,6 +165,14 @@ pub struct OpBuilder<'a> {
 impl<'a> OpBuilder<'a> {
     pub fn set_insertion_block(&mut self, block: BlockRef) {
         self.insertion_block = Some(block);
+    }
+
+    pub fn insertion_block(&self) -> Option<BlockRef> {
+        self.insertion_block
+    }
+
+    pub fn add_block(&mut self) -> BlockRef {
+        self.region.add_block()
     }
 
     fn add_loc(&mut self, loc: Loc) -> LocRef {

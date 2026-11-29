@@ -20,10 +20,12 @@ pub enum OpKind {
     DefAddr(DefAddrOp),
     Cmp(CmpOp),
     BitNot(BitNotOp),
+    Neg(NegOp),
     Add(AddOp),
     Sub(SubOp),
     Mul(MulOp),
     Div(DivOp),
+    Rem(RemOp),
     BitAnd(BitAndOp),
     BitOr(BitOrOp),
     BitXor(BitXorOp),
@@ -121,6 +123,11 @@ pub struct BitNotOp {
 }
 
 #[derive(Debug)]
+pub struct NegOp {
+    pub input: Value,
+}
+
+#[derive(Debug)]
 pub struct AddOp {
     pub lhs: Value,
     pub rhs: Value,
@@ -140,6 +147,12 @@ pub struct MulOp {
 
 #[derive(Debug)]
 pub struct DivOp {
+    pub lhs: Value,
+    pub rhs: Value,
+}
+
+#[derive(Debug)]
+pub struct RemOp {
     pub lhs: Value,
     pub rhs: Value,
 }
@@ -284,6 +297,10 @@ impl<'a> OpBuilder<'a> {
         self.insert_op(loc, result_type, OpKind::BitNot(BitNotOp { input }))
     }
 
+    pub fn build_neg(&mut self, loc: Loc, result_type: Type, input: Value) -> Value {
+        self.insert_op(loc, result_type, OpKind::Neg(NegOp { input }))
+    }
+
     pub fn build_add(&mut self, loc: Loc, result_type: Type, lhs: Value, rhs: Value) -> Value {
         self.insert_op(loc, result_type, OpKind::Add(AddOp { lhs, rhs }))
     }
@@ -298,6 +315,10 @@ impl<'a> OpBuilder<'a> {
 
     pub fn build_div(&mut self, loc: Loc, result_type: Type, lhs: Value, rhs: Value) -> Value {
         self.insert_op(loc, result_type, OpKind::Div(DivOp { lhs, rhs }))
+    }
+
+    pub fn build_rem(&mut self, loc: Loc, result_type: Type, lhs: Value, rhs: Value) -> Value {
+        self.insert_op(loc, result_type, OpKind::Rem(RemOp { lhs, rhs }))
     }
 
     pub fn build_bit_and(&mut self, loc: Loc, result_type: Type, lhs: Value, rhs: Value) -> Value {
