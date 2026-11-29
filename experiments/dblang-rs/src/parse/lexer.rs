@@ -190,10 +190,10 @@ fn is_hex(c: u8) -> bool {
 fn is_binary(c: u8) -> bool {
     c == b'0' || c == b'1'
 }
-fn is_identifier_start(c: u8) -> bool {
+pub(super) fn is_identifier_start(c: u8) -> bool {
     is_alpha(c) || c == b'_'
 }
-fn is_identifier_continue(c: u8) -> bool {
+pub(super) fn is_identifier_continue(c: u8) -> bool {
     is_identifier_start(c) || is_digit(c)
 }
 
