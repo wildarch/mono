@@ -3,6 +3,8 @@ mod generated;
 mod loc;
 mod r#type;
 
+use std::collections::HashMap;
+
 pub use def::*;
 pub use generated::*;
 pub use loc::*;
@@ -76,6 +78,7 @@ pub struct SourceFile {
 pub struct Program {
     source_files: Vec<SourceFile>,
     defs: Vec<Def>,
+    name_to_def: HashMap<String, DefRef>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -88,6 +91,7 @@ impl Program {
         Program {
             source_files: Vec::new(),
             defs: Vec::new(),
+            name_to_def: HashMap::new(),
         }
     }
 
@@ -101,8 +105,14 @@ impl Program {
 
     pub fn add_def(&mut self, def: Def) -> DefRef {
         let offset = self.defs.len() as u32;
+        let defref = DefRef { offset };
+        self.name_to_def.insert(def.name.clone(), defref);
         self.defs.push(def);
-        DefRef { offset }
+        defref
+    }
+
+    pub fn lookup_def(&self, name: &str) -> Option<DefRef> {
+        self.name_to_def.get(name).copied()
     }
 }
 

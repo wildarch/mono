@@ -6,6 +6,7 @@ pub mod chunker;
 #[cfg(test)]
 mod golden;
 pub mod lexer;
+pub mod parser;
 
 /// Whether `c` is a UTF-8 continuation byte, i.e. not the first byte of a
 /// character. Used to count columns in characters rather than bytes.
@@ -28,4 +29,4 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-//type ParseResult<T> = Result<T, ParseError>;
+type ParseResult<T> = Result<T, ParseError>;

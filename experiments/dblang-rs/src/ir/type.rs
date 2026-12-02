@@ -1,7 +1,11 @@
-use std::fmt;
+use std::{fmt, sync::Arc};
 
-#[repr(u32)]
-#[derive(Clone, Copy, Debug)]
+use crate::ir::{
+    BasicType::{Array, Enum, Struct},
+    DefRef,
+};
+
+#[derive(Clone, Debug)]
 pub enum BasicType {
     Unresolved,
     Void,
@@ -22,16 +26,28 @@ pub enum BasicType {
     F32,
     F64,
     // Compound/nested types
-    Struct,   // TODO: type info
-    Enum,     // TODO: type info
-    Array,    // Fixed-size array, TODO: type info
-    Function, // Function reference, TODO: type info
+    Struct(DefRef),                       // TODO: type info
+    Enum(DefRef),                         // TODO: type info
+    Array(Arc<Box<ArrayTypeInfo>>),       // Fixed-size array, TODO: type info
+    Function(Arc<Box<FunctionTypeInfo>>), // Function reference, TODO: type info
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Type {
     pub basic_type: BasicType,
     pub pointer_depth: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct ArrayTypeInfo {
+    pub length: usize,
+    pub elem_type: Type,
+}
+
+#[derive(Clone, Debug)]
+pub struct FunctionTypeInfo {
+    pub inputs: Vec<Type>,
+    pub output: Type,
 }
 
 impl Type {
@@ -40,6 +56,28 @@ impl Type {
             basic_type,
             pointer_depth: 0,
         }
+    }
+
+    pub fn for_struct(def: DefRef) -> Type {
+        Type::basic(Struct(def))
+    }
+
+    pub fn for_enum(def: DefRef) -> Type {
+        Type::basic(Enum(def))
+    }
+
+    pub fn for_array(length: usize, elem_type: Type) -> Type {
+        Type::basic(Array(Arc::new(Box::new(ArrayTypeInfo {
+            length,
+            elem_type,
+        }))))
+    }
+
+    pub fn for_function(inputs: Vec<Type>, output: Type) -> Type {
+        Type::basic(BasicType::Function(Arc::new(Box::new(FunctionTypeInfo {
+            inputs,
+            output,
+        }))))
     }
 
     pub fn void() -> Type {

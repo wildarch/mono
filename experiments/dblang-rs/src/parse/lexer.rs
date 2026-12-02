@@ -1,7 +1,7 @@
 use std::fmt;
 
 use crate::ir::{InFilePos, Loc, SourceFileRef};
-use crate::parse::is_utf8_continuation;
+use crate::parse::{ParseError, ParseResult, is_utf8_continuation};
 
 macro_rules! token_kinds {
     (
@@ -150,9 +150,6 @@ pub struct Token<'a> {
     pub body: &'a str,
 }
 
-type LexError = super::ParseError;
-type LexResult<T> = Result<T, LexError>;
-
 /// Lexes `source`, appending tokens to `tokens`. `start` is the position of
 /// the first character of `source` within the source file.
 ///
@@ -162,7 +159,7 @@ pub fn lex<'a>(
     source_file: SourceFileRef,
     start: InFilePos,
     tokens: &mut Vec<Token<'a>>,
-) -> LexResult<()> {
+) -> ParseResult<()> {
     let mut lexer = Lexer {
         source,
         bytes: source.as_bytes(),
@@ -315,8 +312,8 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn error<T>(&self, start: InFilePos, message: impl Into<String>) -> LexResult<T> {
-        Err(LexError {
+    fn error<T>(&self, start: InFilePos, message: impl Into<String>) -> ParseResult<T> {
+        Err(ParseError {
             loc: self.loc_from(start),
             message: message.into(),
         })
@@ -330,7 +327,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn eat_whitespace(&mut self) -> LexResult<()> {
+    fn eat_whitespace(&mut self) -> ParseResult<()> {
         while let Some(c) = self.cur() {
             if matches!(c, b' ' | b'\t' | b'\n' | b'\r') {
                 self.eat();
@@ -365,7 +362,7 @@ impl<'a> Lexer<'a> {
     }
 
     /// Returns the next token, or `None` at the end of the input.
-    fn next_token(&mut self) -> LexResult<Option<Token<'a>>> {
+    fn next_token(&mut self) -> ParseResult<Option<Token<'a>>> {
         self.eat_whitespace()?;
 
         let Some(c) = self.cur() else {
@@ -402,7 +399,7 @@ impl<'a> Lexer<'a> {
         }
 
         // Report the location of just the offending character.
-        Err(LexError {
+        Err(ParseError {
             loc: Loc {
                 source_file: self.source_file,
                 start,
@@ -451,7 +448,7 @@ impl<'a> Lexer<'a> {
         true
     }
 
-    fn lex_number(&mut self) -> LexResult<Token<'a>> {
+    fn lex_number(&mut self) -> ParseResult<Token<'a>> {
         let start = self.pos;
         let start_offset = self.offset;
 
@@ -511,7 +508,7 @@ impl<'a> Lexer<'a> {
         Ok(self.token(start, start_offset, kind))
     }
 
-    fn eat_escape_seq(&mut self) -> LexResult<()> {
+    fn eat_escape_seq(&mut self) -> ParseResult<()> {
         debug_assert_eq!(self.cur(), Some(b'\\'));
         let start = self.pos;
         self.eat();
@@ -548,7 +545,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn lex_char(&mut self) -> LexResult<Token<'a>> {
+    fn lex_char(&mut self) -> ParseResult<Token<'a>> {
         debug_assert_eq!(self.cur(), Some(b'\''));
         let start = self.pos;
         self.eat();
@@ -590,7 +587,7 @@ impl<'a> Lexer<'a> {
         })
     }
 
-    fn lex_string(&mut self) -> LexResult<Token<'a>> {
+    fn lex_string(&mut self) -> ParseResult<Token<'a>> {
         debug_assert_eq!(self.cur(), Some(b'"'));
         let start = self.pos;
         self.eat();
