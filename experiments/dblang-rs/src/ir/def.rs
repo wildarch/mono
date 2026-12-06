@@ -2,11 +2,14 @@ use crate::ir::{BlockRef, RegionContext, Value};
 
 pub use super::Type;
 
+#[derive(Debug)]
 pub struct Def {
     // TODO: loc
     pub name: String, // TODO: interned string
     pub kind: DefKind,
 }
+
+#[derive(Debug)]
 pub enum DefKind {
     Struct(StructDef),
     Enum(EnumDef),
@@ -16,23 +19,28 @@ pub enum DefKind {
     Global(GlobalDef),
 }
 
+#[derive(Debug)]
 pub struct StructField {
     pub name: String, // intern
     pub field_type: Type,
 }
 
+#[derive(Debug)]
 pub struct StructDef {
     pub fields: Vec<Type>,
 }
 
+#[derive(Debug)]
 pub struct EnumDef {
     pub alts: Vec<String>,
 }
 
+#[derive(Debug)]
 pub struct AliasDef {
     pub aliased: Type,
 }
 
+#[derive(Debug)]
 pub struct FuncDef {
     pub param_types: Vec<Type>,
     pub return_type: Type,
@@ -40,11 +48,13 @@ pub struct FuncDef {
     pub entry_block: BlockRef,
 }
 
+#[derive(Debug)]
 pub struct ConstDef {
     pub region: RegionContext,
     pub value: Value,
 }
 
+#[derive(Debug)]
 pub struct GlobalDef {
     pub typ: Type,
 }

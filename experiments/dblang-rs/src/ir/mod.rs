@@ -40,6 +40,7 @@ pub enum Comparator {
     Ge,
 }
 
+#[derive(Debug)]
 pub struct Operation {
     // TODO: loc
     pub loc: LocRef,
@@ -47,6 +48,7 @@ pub struct Operation {
     pub kind: OpKind,
 }
 
+#[derive(Debug)]
 pub struct Block {
     ops: Vec<Value>,
 }
@@ -70,11 +72,13 @@ pub enum Const {
     // TODO: bytes ref
 }
 
+#[derive(Debug)]
 pub struct SourceFile {
     filename: String,
 }
 
 /// Context for a full program
+#[derive(Debug)]
 pub struct Program {
     source_files: Vec<SourceFile>,
     defs: Vec<Def>,
@@ -117,6 +121,7 @@ impl Program {
 }
 
 /// Context for an executable code region with one or more blocks of operations
+#[derive(Debug)]
 pub struct RegionContext {
     locs: Vec<Loc>,
     ops: Vec<Operation>,
