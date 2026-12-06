@@ -15,33 +15,33 @@ def MyString = string { "I am a string that contains the keyword def" }
 --------------------------------------------------------------------------------
 experiments/dblang/parse/Chunker.test:1:1-1:
 
-experiments/dblang/parse/Chunker.test lines 1-5 characters 1-1 (MyStruct, text at 1:15):
- struct {
+experiments/dblang/parse/Chunker.test lines 1-5 characters 1-1:
+def MyStruct = struct {
     field1: T1,
     field2: T2,
 }
 
-experiments/dblang/parse/Chunker.test lines 5-9 characters 1-1 (MyEnum, text at 5:13):
- enum {
+experiments/dblang/parse/Chunker.test lines 5-9 characters 1-1:
+def MyEnum = enum {
     OPTION_ONE,
     OPTION_TWO,
 }
 
-experiments/dblang/parse/Chunker.test lines 9-10 characters 1-1 (MyAlias, text at 9:14):
- alias { <type expr> }
+experiments/dblang/parse/Chunker.test lines 9-10 characters 1-1:
+def MyAlias = alias { <type expr> }
 
-experiments/dblang/parse/Chunker.test lines 10-11 characters 1-1 (MyFunc, text at 10:13):
- func(p1: T1, p2: T2) -> T3 { ... }
+experiments/dblang/parse/Chunker.test lines 10-11 characters 1-1:
+def MyFunc = func(p1: T1, p2: T2) -> T3 { ... }
 
-experiments/dblang/parse/Chunker.test lines 11-12 characters 1-1 (MyConst, text at 11:14):
- const { <expr> }
+experiments/dblang/parse/Chunker.test lines 11-12 characters 1-1:
+def MyConst = const { <expr> }
 
-experiments/dblang/parse/Chunker.test lines 12-14 characters 1-1 (MyGlob, text at 12:13):
- global { <type expr> }
+experiments/dblang/parse/Chunker.test lines 12-14 characters 1-1:
+def MyGlob = global { <type expr> }
 
 
-experiments/dblang/parse/Chunker.test lines 14-15 characters 1-1 (MyString, text at 14:15):
- string { "I am a string that contains the keyword def" }
+experiments/dblang/parse/Chunker.test lines 14-15 characters 1-1:
+def MyString = string { "I am a string that contains the keyword def" }
 
 ================================================================================
 def MyFunc = func() {
@@ -51,8 +51,8 @@ def MyFunc = func() {
 --------------------------------------------------------------------------------
 experiments/dblang/parse/Chunker.test:1:1-1:
 
-experiments/dblang/parse/Chunker.test lines 1-5 characters 1-1 (MyFunc, text at 1:13):
- func() {
+experiments/dblang/parse/Chunker.test lines 1-5 characters 1-1:
+def MyFunc = func() {
     def not_a_new_chunk
     return 0
 }
@@ -66,8 +66,8 @@ def MyFunc = func() {
 experiments/dblang/parse/Chunker.test lines 1-2 characters 1-1:
 // Header comment
 
-experiments/dblang/parse/Chunker.test lines 2-5 characters 1-1 (MyFunc, text at 2:13):
- func() {
+experiments/dblang/parse/Chunker.test lines 2-5 characters 1-1:
+def MyFunc = func() {
     return 0
 }
 
@@ -81,13 +81,13 @@ def MyEnum = enum {
 --------------------------------------------------------------------------------
 experiments/dblang/parse/Chunker.test:1:1-1:
 
-experiments/dblang/parse/Chunker.test lines 1-4 characters 1-1 (MyStruct, text at 1:15):
- struct {
+experiments/dblang/parse/Chunker.test lines 1-4 characters 1-1:
+def MyStruct = struct {
     field1: T1,
 }
 
-experiments/dblang/parse/Chunker.test lines 4-7 characters 1-1 (MyEnum, text at 4:13):
- enum {
+experiments/dblang/parse/Chunker.test lines 4-7 characters 1-1:
+def MyEnum = enum {
     OPTION_ONE,
 }
 
@@ -98,8 +98,8 @@ def MyFunc = func() {
 --------------------------------------------------------------------------------
 experiments/dblang/parse/Chunker.test:1:1-1:
 
-experiments/dblang/parse/Chunker.test lines 1-4 characters 1-1 (MyFunc, text at 1:13):
- func() {
+experiments/dblang/parse/Chunker.test lines 1-4 characters 1-1:
+def MyFunc = func() {
     default: return 0
 }
 
@@ -109,11 +109,11 @@ def B = struct {}
 --------------------------------------------------------------------------------
 experiments/dblang/parse/Chunker.test:1:1-1:
 
-experiments/dblang/parse/Chunker.test lines 1-2 characters 1-1 (A, text at 1:8):
- struct {}
+experiments/dblang/parse/Chunker.test lines 1-2 characters 1-1:
+def A = struct {}
 
-experiments/dblang/parse/Chunker.test lines 2-3 characters 1-1 (B, text at 2:8):
- struct {}
+experiments/dblang/parse/Chunker.test lines 2-3 characters 1-1:
+def B = struct {}
 
 ================================================================================
 def A = struct {}\r
@@ -121,11 +121,11 @@ def B = struct {}\r
 --------------------------------------------------------------------------------
 experiments/dblang/parse/Chunker.test:1:1-1:
 
-experiments/dblang/parse/Chunker.test lines 1-2 characters 1-1 (A, text at 1:8):
- struct {}\r
+experiments/dblang/parse/Chunker.test lines 1-2 characters 1-1:
+def A = struct {}\r
 
-experiments/dblang/parse/Chunker.test lines 2-3 characters 1-1 (B, text at 2:8):
- struct {}\r
+experiments/dblang/parse/Chunker.test lines 2-3 characters 1-1:
+def B = struct {}\r
 
 ================================================================================
 def First = struct {}
@@ -133,30 +133,10 @@ def Second = struct {}
 --------------------------------------------------------------------------------
 experiments/dblang/parse/Chunker.test:1:1-1:
 
-experiments/dblang/parse/Chunker.test lines 1-2 characters 1-1 (First, text at 1:12):
- struct {}
+experiments/dblang/parse/Chunker.test lines 1-2 characters 1-1:
+def First = struct {}
 
-experiments/dblang/parse/Chunker.test lines 2-3 characters 1-1 (Second, text at 2:13):
- struct {}
-
-================================================================================
-def = 1
-def 1abc = 2
-def Foo bar = 3
-def Foo
-def Ok = 4
---------------------------------------------------------------------------------
-experiments/dblang/parse/Chunker.test:1:1-1:
-
-experiments/dblang/parse/Chunker.test:1:5-6: error: expected a name after 'def'
-
-experiments/dblang/parse/Chunker.test:2:5-6: error: expected a name after 'def'
-
-experiments/dblang/parse/Chunker.test:3:9-10: error: expected '=' after the name of definition 'Foo'
-
-experiments/dblang/parse/Chunker.test:4:8-9: error: expected '=' after the name of definition 'Foo'
-
-experiments/dblang/parse/Chunker.test lines 5-6 characters 1-1 (Ok, text at 5:9):
- 4
+experiments/dblang/parse/Chunker.test lines 2-3 characters 1-1:
+def Second = struct {}
 
 ================================================================================

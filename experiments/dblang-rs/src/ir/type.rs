@@ -26,10 +26,10 @@ pub enum BasicType {
     F32,
     F64,
     // Compound/nested types
-    Struct(DefRef),                       // TODO: type info
-    Enum(DefRef),                         // TODO: type info
-    Array(Arc<Box<ArrayTypeInfo>>),       // Fixed-size array, TODO: type info
-    Function(Arc<Box<FunctionTypeInfo>>), // Function reference, TODO: type info
+    Struct(DefRef),
+    Enum(DefRef),
+    Array(Arc<Box<ArrayTypeInfo>>),
+    Function(Arc<Box<FunctionTypeInfo>>),
 }
 
 #[derive(Clone, Debug)]
