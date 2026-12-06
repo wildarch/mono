@@ -321,6 +321,8 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
             Some(TokenKind::U64) => Some(BasicType::U64),
             Some(TokenKind::U128) => Some(BasicType::U128),
             Some(TokenKind::Usize) => Some(BasicType::Usize),
+            Some(TokenKind::F32) => Some(BasicType::F32),
+            Some(TokenKind::F64) => Some(BasicType::F64),
             _ => None,
         };
         if let Some(basic_type) = primitive {
@@ -587,6 +589,20 @@ mod tests {
         };
         assert!(f.param_types.is_empty());
         assert_matches!(f.return_type.basic_type, BasicType::Void);
+    }
+
+    #[test]
+    fn float_types() {
+        let (program, defs) = parse_ok(&["def G = global: f32", "def H = global: *f64"]);
+        let DefKind::Global(g) = &program.def(defs[0]).kind else {
+            panic!("expected global");
+        };
+        assert_matches!(g.typ.basic_type, BasicType::F32);
+        let DefKind::Global(h) = &program.def(defs[1]).kind else {
+            panic!("expected global");
+        };
+        assert_matches!(h.typ.basic_type, BasicType::F64);
+        assert_eq!(h.typ.pointer_depth, 1);
     }
 
     #[test]

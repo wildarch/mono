@@ -105,6 +105,8 @@ token_kinds! {
         Do => "DO", "do",
         Else => "ELSE", "else",
         Enum => "ENUM", "enum",
+        F32 => "F32", "f32",
+        F64 => "F64", "f64",
         False => "FALSE", "false",
         For => "FOR", "for",
         Func => "FUNC", "func",

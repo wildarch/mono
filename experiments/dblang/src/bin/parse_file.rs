@@ -5,7 +5,7 @@ use dblang::{
     parse::{
         chunker::chunk,
         lexer::{Token, lex},
-        parser::parse_decl,
+        parser::{parse_decl, parse_def},
     },
 };
 
