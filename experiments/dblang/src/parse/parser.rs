@@ -48,6 +48,19 @@ pub fn parse_decl<'a>(program: &mut Program, tokens: &[Token<'a>]) -> ParseResul
     Ok(program.add_def(def))
 }
 
+/// Parses a definition fully.
+///
+/// This only handles function definitions or const value expressions.
+/// For other kind of definitions, merely calling `parse_decl` is sufficient.
+/// The definition `defref` must have previously been created by `parse_decl`.
+pub fn parse_def<'a>(
+    program: &mut Program,
+    tokens: &[Token<'a>],
+    defref: DefRef,
+) -> ParseResult<()> {
+    unimplemented!()
+}
+
 /// Recursive descent parser over the tokens of one definition.
 struct Parser<'p, 't, 'a> {
     program: &'p Program,
@@ -260,11 +273,13 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         Ok((param_types, return_type))
     }
 
-    /// ConstDef = "const" "{" Expr "}";
+    /// ConstDef = "const" ":" Type "{" Expr "}";
     ///
     /// The value expression is skipped, it is parsed after all declarations.
     fn parse_const(&mut self) -> ParseResult<DefKind> {
         self.expect(TokenKind::Const)?;
+        self.expect(TokenKind::Colon)?;
+        let typ = self.parse_type()?;
         if self.peek_kind() != Some(TokenKind::LBrace) {
             return Err(self.unexpected(&format!("{}", TokenKind::LBrace)));
         }
@@ -275,17 +290,17 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
             return Err(self.error_at(&self.tokens[open_pos + 1], "expected expression"));
         }
         Ok(DefKind::Const(ConstDef {
+            typ,
             region: RegionContext::new(),
             value: None,
         }))
     }
 
-    /// GlobalDef = "global" "{" Type "}";
+    /// GlobalDef = "global" ":" Type;
     fn parse_global(&mut self) -> ParseResult<DefKind> {
         self.expect(TokenKind::Global)?;
-        self.expect(TokenKind::LBrace)?;
+        self.expect(TokenKind::Colon)?;
         let typ = self.parse_type()?;
-        self.expect(TokenKind::RBrace)?;
         Ok(DefKind::Global(GlobalDef { typ }))
     }
 
@@ -294,7 +309,6 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         let primitive = match self.peek_kind() {
             Some(TokenKind::Void) => Some(BasicType::Void),
             Some(TokenKind::Bool) => Some(BasicType::Bool),
-            Some(TokenKind::CharKw) => Some(BasicType::Char),
             Some(TokenKind::I8) => Some(BasicType::I8),
             Some(TokenKind::I16) => Some(BasicType::I16),
             Some(TokenKind::I32) => Some(BasicType::I32),
@@ -577,11 +591,12 @@ mod tests {
 
     #[test]
     fn const_and_global_def() {
-        let (program, defs) = parse_ok(&["def N = const { 1 + 2 }", "def G = global { **u8 }"]);
-        assert_matches!(
-            program.def(defs[0]).kind,
-            DefKind::Const(ConstDef { value: None, .. })
-        );
+        let (program, defs) = parse_ok(&["def N = const: u32 { 1 + 2 }", "def G = global: **u8"]);
+        let DefKind::Const(c) = &program.def(defs[0]).kind else {
+            panic!("expected const");
+        };
+        assert_matches!(c.typ.basic_type, BasicType::U32);
+        assert!(c.value.is_none());
         let DefKind::Global(g) = &program.def(defs[1]).kind else {
             panic!("expected global");
         };
@@ -593,7 +608,7 @@ mod tests {
     fn errors() {
         assert_eq!(parse_err(&["def A = struct { b: B }"]), "unknown type 'B'");
         assert_eq!(
-            parse_err(&["def f = func() {}", "def A = global { f }"]),
+            parse_err(&["def f = func() {}", "def A = global: f"]),
             "'f' is not a type"
         );
         assert_eq!(
@@ -605,11 +620,11 @@ mod tests {
             "duplicate field 'x'"
         );
         assert_eq!(
-            parse_err(&["def A = global { i32 } x"]),
+            parse_err(&["def A = global: i32 x"]),
             "unexpected IDENT after end of definition"
         );
         assert_eq!(
-            parse_err(&["def A = global { i32"]),
+            parse_err(&["def A = struct { x: i32"]),
             "expected RBRACE, found end of definition"
         );
         assert_eq!(
@@ -621,9 +636,9 @@ mod tests {
             parse_err(&["def A = enum {}"]),
             "enum must have at least one alternative"
         );
-        assert_eq!(parse_err(&["def A = const {}"]), "expected expression");
+        assert_eq!(parse_err(&["def A = const: i32 {}"]), "expected expression");
         assert_eq!(
-            parse_err(&["def A = global { [i32; N] }"]),
+            parse_err(&["def A = global: [i32; N]"]),
             "array length must be an integer literal"
         );
         assert_eq!(

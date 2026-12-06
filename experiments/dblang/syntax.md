@@ -85,14 +85,14 @@ For example, a function `def MyStruct::my_func = func(..) { ... }` is a member o
 A compile-time constant value.
 
 ```
-ConstDef = "const" "{" Expr "}";
+ConstDef = "const" ":" Type "{" Expr "}";
 ```
 
 ### Global
 A global mutable variable.
 
 ```
-GlobalDef = "global" "{" Type "}";
+GlobalDef = "global" ":" Type;
 ```
 
 The value of a global variable before it is first assigned to is undefined.
@@ -102,7 +102,6 @@ The value of a global variable before it is first assigned to is undefined.
 Type = TypePrimitive | TypeDef | TypeArray | TypePointer | TypeFunction;
 TypePrimitive = "void"
               | "bool" 
-              | "char" 
               | "i8" 
               | "i16"
               | "i32"
@@ -114,12 +113,16 @@ TypePrimitive = "void"
               | "u32"
               | "u64"
               | "u128"
-              | "usize";
+              | "usize"
+              | "f32"
+              | "f64";
 TypeDef = DefRef;
 TypeArray = "[" Type ";" Expr "]";
 TypePointer = "*" Type;
 TypeFunction = "func" "(" FuncParams? ")" ("->" Type)?;
 ```
+
+It is valid for an implementation to reject any array type where the size expression is not an integer literal.
 
 ### Block
 A block is a collection of statements.
@@ -244,6 +247,42 @@ Compound literals use Rust syntax instead of C's `(T){ ... }`:
 
 There is no ambiguity between a struct literal and a block, because the conditions of `if`, `switch`, `while` and `for` are parenthesized.
 
+### Types and Conversions
+The type of every expression follows from the types of its operands, as in C (C23 §6.3).
+The types of literals are given in [Lexical Structure](#lexical-structure).
+
+The *arithmetic types* are `bool`, the integer types and `f32`/`f64`.
+
+*Integer promotion* converts an operand of type `bool`, `i8`, `i16`, `u8` or `u16` to `i32`.
+It applies to the operands of the unary `+`, `-` and `~`, and to the operands of the binary operators below.
+
+The *usual arithmetic conversions* bring both operands of `*`, `/`, `%`, `+`, `-`, `<`, `>`, `<=`, `>=`, `==`, `!=`, `&`, `^` and `|` to a common type, which is also the type of an arithmetic result:
+1. If either operand is `f64`, the other is converted to `f64`. Otherwise, if either is `f32`, the other is converted to `f32`.
+2. Otherwise both operands are promoted. If they then have the same type, that is the common type.
+3. Otherwise, if both are signed or both are unsigned, the narrower one is converted to the wider type.
+4. Otherwise, if the unsigned type is at least as wide as the signed type, the signed operand is converted to the unsigned type.
+5. Otherwise, the unsigned operand is converted to the signed type (which can represent all of its values).
+
+`isize` and `usize` have the width of a pointer on the target.
+
+Operators with other rules:
+- The operands of `<<` and `>>` are promoted separately. The result has the promoted type of the left operand.
+- Comparisons (`<`, `>`, `<=`, `>=`, `==`, `!=`) have type `bool`.
+- The operands of `!`, `&&` and `||` must be scalar (arithmetic or pointer), and are compared to zero. The result has type `bool`.
+  The same applies to the conditions of `if`, `while`, `do`, `for` and `?:`.
+- Pointer arithmetic: `p + i`, `i + p` and `p - i`, with `p` a pointer and `i` an integer, have the type of `p`.
+  `p - q`, with `p` and `q` of the same pointer type, has type `isize`.
+  Pointers of the same type can be compared.
+- `e[i]` requires `e` to be an array or a pointer and `i` an integer, and has the element (pointee) type.
+- In `c ? a : b`, if `a` and `b` have arithmetic types, both are converted with the usual arithmetic conversions.
+  Otherwise they must have the same type.
+
+A value is implicitly converted to the type of the target in an assignment, an initializer with a type (`let x: T = e`), a function argument, a `return` value and a field initializer of a struct literal, if:
+- both types are arithmetic types (converting to `bool` compares to zero), or
+- one is `*void` and the other a pointer type.
+
+Any other conversion requires `cast<T>(e)`.
+
 ## Lexical Structure
 Source files are UTF-8.
 Non-ASCII characters may only appear in comments and string literals.
@@ -268,11 +307,12 @@ A numeric literal must not be directly followed by a digit, letter or `_`: `123a
 
 ### Keywords
 ```
-alias    alignof  bool     break    case     cast     char     const
-continue def      default  do       else     enum     false    for
-func     global   i8       i16      i32      i64      i128     if
-import   isize    let      return   sizeof   struct   switch   true
-u8       u16      u32      u64      u128     usize    void     while
+alias    alignof  bool     break    case     cast     const    continue
+def      default  do       else     enum     f32      f64      false
+for      func     global   i8       i16      i32      i64      i128
+if       import   isize    let      return   sizeof   struct   switch
+true     u8       u16      u32      u64      u128     usize    void
+while
 ```
 
 Keywords are reserved: a sequence of characters that matches `ident` and is spelled the same as a keyword is that keyword, not an identifier.
@@ -302,7 +342,9 @@ The character `_` can be used as a digit separator: `1_000_000`, `0xFFFF_0000`.
 
 Unlike C:
 - There are no octal literals. A decimal literal other than `0` cannot start with `0`, so `0755` is an error rather than 493.
-- There are no suffixes (`u`, `l`, `ll`, `wb`). The type of a literal is determined after parsing (use e.g. `cast<usize>(42)` to force a particular type).
+- There are no suffixes (`u`, `l`, `ll`, `wb`). Use e.g. `cast<usize>(42)` to force a particular type.
+- The type of an integer literal is the first of `i32`, `i64` and `u64` that can represent its value, for decimal, hexadecimal and binary literals alike.
+  A literal whose value does not fit in `u64` is an error.
 
 An integer literal is never negative: `-1` is unary `-` applied to `1`.
 
@@ -317,6 +359,8 @@ exponent = ("e" | "E") ("+" | "-")? digit_seq;
 
 Examples: `3.14`, `1.`, `.5`, `1e9`, `6.022e+23`.
 
+A floating-point literal has type `f64`.
+
 ### Character Literal
 ```
 char_lit = "'" c_char "'";
@@ -328,7 +372,8 @@ simple_escape = "'" | '"' | "?" | "\" | "a" | "b" | "f" | "n" | "r" | "t" | "v";
 ```
 
 The value of a character literal is the ASCII code of its character, or the value of its escape sequence.
-The value of a hexadecimal escape sequence must fit in a `char`, which is checked after lexing: `'\x41'` and `'\x00'` are valid, `'\x141'` is not.
+Unlike C, a character literal has type `u8`, not `i32`.
+The value of a hexadecimal escape sequence must fit in a `u8`, which is checked after lexing: `'\x41'` and `'\x00'` are valid, `'\x141'` is not.
 
 ### String Literal
 ```
@@ -337,3 +382,5 @@ s_char = <any character except ", \ or newline> | escape_seq;
 ```
 
 The contents of a string literal are a sequence of bytes: an escape sequence contributes one byte, and any other character contributes its UTF-8 encoding.
+As in C, a zero byte is appended to the contents.
+A string literal has type `*u8`: the address of its bytes, which are stored in static memory and must not be modified.

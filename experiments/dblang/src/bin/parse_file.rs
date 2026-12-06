@@ -1,8 +1,12 @@
 //! Parses a single self-contained source file into IR
 
 use dblang::{
-    ir::Program,
-    parse::{chunker::chunk, lexer::lex, parser::parse_decl},
+    ir::{DefRef, Program},
+    parse::{
+        chunker::chunk,
+        lexer::{Token, lex},
+        parser::parse_decl,
+    },
 };
 
 fn main() {
@@ -25,7 +29,13 @@ fn main() {
     let mut chunks = Vec::new();
     chunk(&content, source_file, &mut chunks);
 
-    // Lex it
+    struct Reparse<'a> {
+        tokens: Vec<Token<'a>>,
+        defref: DefRef,
+    }
+    let mut need_reparse = Vec::new();
+
+    // Lex and parse declarations
     // The first chunk is the file header (imports), which is not a definition.
     for chunk in chunks.into_iter().skip(1) {
         // Lex
@@ -35,7 +45,20 @@ fn main() {
             std::process::exit(1);
         }
 
-        if let Err(e) = parse_decl(&mut program, &tokens) {
+        // Parse declarations
+        match parse_decl(&mut program, &tokens) {
+            Ok(defref) => {
+                need_reparse.push(Reparse { tokens, defref });
+            }
+            Err(e) => {
+                eprintln!("failed to parse: {}", e);
+                std::process::exit(1);
+            }
+        }
+    }
+
+    for rep in need_reparse {
+        if let Err(e) = parse_def(&mut program, &rep.tokens, rep.defref) {
             eprintln!("failed to parse: {}", e);
             std::process::exit(1);
         }

@@ -53,10 +53,10 @@ pub struct Block {
     ops: Vec<Value>,
 }
 
-#[derive(Clone, Copy, Debug)]
+// TODO: Copy if bytes becomes an offset into data
+#[derive(Clone, Debug)]
 pub enum Const {
     Bool(bool),
-    Char(char),
     I8(i8),
     I16(i16),
     I32(i32),
@@ -69,7 +69,7 @@ pub enum Const {
     U128(u128),
     F32(f32),
     F64(f64),
-    // TODO: bytes ref
+    Bytes(Vec<u8>),
 }
 
 #[derive(Debug)]

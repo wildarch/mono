@@ -10,7 +10,6 @@ pub enum BasicType {
     Unresolved,
     Void,
     Bool,
-    Char,
     I8,
     I16,
     I32,

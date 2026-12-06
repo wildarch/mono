@@ -50,6 +50,7 @@ pub struct FuncDef {
 
 #[derive(Debug)]
 pub struct ConstDef {
+    pub typ: Type,
     pub region: RegionContext,
     /// `None` until the value expression has been parsed.
     pub value: Option<Value>,
@@ -89,6 +90,7 @@ mod tests {
         let def_ref = program.add_def(Def {
             name: "ANSWER".to_string(),
             kind: DefKind::Const(ConstDef {
+                typ: Type::basic(BasicType::I32),
                 region,
                 value: Some(value),
             }),

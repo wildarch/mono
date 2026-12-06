@@ -98,7 +98,6 @@ token_kinds! {
         Break => "BREAK", "break",
         Case => "CASE", "case",
         Cast => "CAST", "cast",
-        CharKw => "CHAR_KW", "char",
         Const => "CONST", "const",
         Continue => "CONTINUE", "continue",
         Def => "DEF", "def",
