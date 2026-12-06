@@ -27,7 +27,7 @@ pub struct StructField {
 
 #[derive(Debug)]
 pub struct StructDef {
-    pub fields: Vec<Type>,
+    pub fields: Vec<StructField>,
 }
 
 #[derive(Debug)]
@@ -51,7 +51,8 @@ pub struct FuncDef {
 #[derive(Debug)]
 pub struct ConstDef {
     pub region: RegionContext,
-    pub value: Value,
+    /// `None` until the value expression has been parsed.
+    pub value: Option<Value>,
 }
 
 #[derive(Debug)]
@@ -87,7 +88,10 @@ mod tests {
 
         let def_ref = program.add_def(Def {
             name: "ANSWER".to_string(),
-            kind: DefKind::Const(ConstDef { region, value }),
+            kind: DefKind::Const(ConstDef {
+                region,
+                value: Some(value),
+            }),
         });
 
         assert_eq!(def_ref.offset, 0);
@@ -102,9 +106,10 @@ mod tests {
         assert_eq!(const_def.region.blocks.len(), 1);
         assert_eq!(const_def.region.blocks[0].ops.len(), 1);
         assert_eq!(const_def.region.ops.len(), 1);
-        assert_eq!(const_def.value.offset, 0);
+        let value = const_def.value.expect("expected a const value");
+        assert_eq!(value.offset, 0);
 
-        let op = &const_def.region.ops[const_def.value.offset as usize];
+        let op = &const_def.region.ops[value.offset as usize];
         assert_matches!(op.result_type.basic_type, BasicType::I32);
         assert_matches!(
             op.kind,

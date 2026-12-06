@@ -1,8 +1,12 @@
-// TODO
-
 use crate::{
-    ir::{DefRef, Program},
-    parse::{ParseResult, lexer::Token},
+    ir::{
+        AliasDef, BasicType, ConstDef, Def, DefKind, DefRef, EnumDef, FuncDef, GlobalDef, Loc,
+        Program, RegionContext, StructDef, StructField, Type,
+    },
+    parse::{
+        ParseError, ParseResult,
+        lexer::{Token, TokenKind},
+    },
 };
 
 /// Parses a definition at the declaration level.
@@ -10,7 +14,621 @@ use crate::{
 /// This does not parse function bodies or const value expressions, but otherwise parses definitions fully.
 /// It relies on all types being declared before their first use in the source.
 /// Types referred before use are rejected as 'unknown type'
+///
+/// `tokens` are the tokens of a single definition chunk, starting with `def`.
+/// The parsed definition is stored in `program`, so that following definitions can refer to it.
 pub fn parse_decl<'a>(program: &mut Program, tokens: &[Token<'a>]) -> ParseResult<DefRef> {
-    // Parses the definition, stores it in defs, and adds it to name_to_def so following defs can refer to it.
-    unimplemented!()
+    let last = tokens
+        .last()
+        .expect("a definition chunk has at least one token");
+    let mut parser = Parser {
+        program,
+        tokens,
+        pos: 0,
+        end_loc: Loc {
+            source_file: last.loc.source_file,
+            start: last.loc.end,
+            end: last.loc.end,
+        },
+    };
+    let def = parser.parse_def()?;
+    if let Some(token) = parser.peek() {
+        return Err(parser.error_at(
+            token,
+            format!("unexpected {} after end of definition", token.kind),
+        ));
+    }
+
+    if program.lookup_def(&def.name).is_some() {
+        return Err(ParseError {
+            loc: tokens[1].loc,
+            message: format!("duplicate definition of '{}'", def.name),
+        });
+    }
+    Ok(program.add_def(def))
+}
+
+/// Recursive descent parser over the tokens of one definition.
+struct Parser<'p, 't, 'a> {
+    program: &'p Program,
+    tokens: &'t [Token<'a>],
+    pos: usize,
+    /// Location used for errors at the end of the tokens.
+    end_loc: Loc,
+}
+
+impl<'p, 't, 'a> Parser<'p, 't, 'a> {
+    fn peek(&self) -> Option<&'t Token<'a>> {
+        self.tokens.get(self.pos)
+    }
+
+    fn peek_kind(&self) -> Option<TokenKind> {
+        self.peek().map(|t| t.kind)
+    }
+
+    fn error_at(&self, token: &Token<'a>, message: impl Into<String>) -> ParseError {
+        ParseError {
+            loc: token.loc,
+            message: message.into(),
+        }
+    }
+
+    /// Error at the current token (or the end of the definition).
+    fn error_here(&self, message: impl Into<String>) -> ParseError {
+        ParseError {
+            loc: self.peek().map_or(self.end_loc, |t| t.loc),
+            message: message.into(),
+        }
+    }
+
+    fn unexpected(&self, expected: &str) -> ParseError {
+        match self.peek() {
+            Some(token) => {
+                self.error_at(token, format!("expected {expected}, found {}", token.kind))
+            }
+            None => self.error_here(format!("expected {expected}, found end of definition")),
+        }
+    }
+
+    /// Consumes the next token if it has kind `kind`.
+    fn try_eat(&mut self, kind: TokenKind) -> Option<&'t Token<'a>> {
+        let token = self.peek().filter(|t| t.kind == kind)?;
+        self.pos += 1;
+        Some(token)
+    }
+
+    /// Consumes the next token, which must have kind `kind`.
+    fn expect(&mut self, kind: TokenKind) -> ParseResult<&'t Token<'a>> {
+        self.try_eat(kind)
+            .ok_or_else(|| self.unexpected(&format!("{kind}")))
+    }
+
+    fn expect_ident(&mut self) -> ParseResult<&'a str> {
+        Ok(self.expect(TokenKind::Ident)?.body)
+    }
+
+    /// Parses a comma-separated list of items up to and including `close`. A
+    /// trailing comma is allowed.
+    fn parse_list(
+        &mut self,
+        close: TokenKind,
+        mut item: impl FnMut(&mut Self) -> ParseResult<()>,
+    ) -> ParseResult<()> {
+        loop {
+            if self.try_eat(close).is_some() {
+                return Ok(());
+            }
+            item(self)?;
+            if self.try_eat(TokenKind::Comma).is_none() {
+                self.expect(close)?;
+                return Ok(());
+            }
+        }
+    }
+
+    /// Def = "def" (ident "::")? ident "=" AnyDef;
+    fn parse_def(&mut self) -> ParseResult<Def> {
+        self.expect(TokenKind::Def)?;
+        let mut name = self.expect_ident()?.to_string();
+        if self.try_eat(TokenKind::DColon).is_some() {
+            name += "::";
+            name += self.expect_ident()?;
+        }
+        self.expect(TokenKind::Assign)?;
+
+        let kind = match self.peek_kind() {
+            Some(TokenKind::Struct) => self.parse_struct()?,
+            Some(TokenKind::Enum) => self.parse_enum()?,
+            Some(TokenKind::Alias) => self.parse_alias()?,
+            Some(TokenKind::Func) => self.parse_func()?,
+            Some(TokenKind::Const) => self.parse_const()?,
+            Some(TokenKind::Global) => self.parse_global()?,
+            _ => return Err(self.unexpected("definition kind")),
+        };
+        Ok(Def { name, kind })
+    }
+
+    /// StructDef = "struct" "{" StructFields? "}";
+    ///
+    /// TODO: support self-referencing structs (e.g. `next: *Node` inside `Node`).
+    /// The struct is only added to the program after it is parsed, so its own
+    /// name is rejected as an unknown type.
+    fn parse_struct(&mut self) -> ParseResult<DefKind> {
+        self.expect(TokenKind::Struct)?;
+        self.expect(TokenKind::LBrace)?;
+        let mut fields: Vec<StructField> = Vec::new();
+        self.parse_list(TokenKind::RBrace, |p| {
+            let name_token = p.expect(TokenKind::Ident)?;
+            p.expect(TokenKind::Colon)?;
+            let field_type = p.parse_type()?;
+            if fields.iter().any(|f| f.name == name_token.body) {
+                return Err(
+                    p.error_at(name_token, format!("duplicate field '{}'", name_token.body))
+                );
+            }
+            fields.push(StructField {
+                name: name_token.body.to_string(),
+                field_type,
+            });
+            Ok(())
+        })?;
+        Ok(DefKind::Struct(StructDef { fields }))
+    }
+
+    /// EnumDef = "enum" "{" EnumAlt ("," EnumAlt)* ","? "}";
+    /// EnumAlt = ident ("=" Expr)?;
+    ///
+    /// Explicit values are skipped, they are parsed with the other expressions.
+    fn parse_enum(&mut self) -> ParseResult<DefKind> {
+        self.expect(TokenKind::Enum)?;
+        self.expect(TokenKind::LBrace)?;
+        let mut alts: Vec<String> = Vec::new();
+        self.parse_list(TokenKind::RBrace, |p| {
+            let name_token = p.expect(TokenKind::Ident)?;
+            if alts.iter().any(|a| a == name_token.body) {
+                return Err(p.error_at(
+                    name_token,
+                    format!("duplicate enum alternative '{}'", name_token.body),
+                ));
+            }
+            alts.push(name_token.body.to_string());
+            if p.try_eat(TokenKind::Assign).is_some() {
+                p.skip_expr()?;
+            }
+            Ok(())
+        })?;
+        if alts.is_empty() {
+            return Err(self.error_at(
+                &self.tokens[self.pos - 1],
+                "enum must have at least one alternative",
+            ));
+        }
+        Ok(DefKind::Enum(EnumDef { alts }))
+    }
+
+    /// AliasDef = "alias" DefRef;
+    fn parse_alias(&mut self) -> ParseResult<DefKind> {
+        self.expect(TokenKind::Alias)?;
+        let aliased = self.parse_def_ref_type()?;
+        Ok(DefKind::Alias(AliasDef { aliased }))
+    }
+
+    /// FuncDef = "func" "(" FuncParams? ")" ("->" Type)? Block;
+    ///
+    /// The body is skipped, it is parsed after all declarations.
+    fn parse_func(&mut self) -> ParseResult<DefKind> {
+        let (param_types, return_type) = self.parse_func_signature()?;
+        if self.peek_kind() != Some(TokenKind::LBrace) {
+            return Err(self.unexpected("function body"));
+        }
+        self.skip_balanced()?;
+
+        let mut region = RegionContext::new();
+        let entry_block = region.add_block();
+        Ok(DefKind::Func(FuncDef {
+            param_types,
+            return_type,
+            region,
+            entry_block,
+        }))
+    }
+
+    /// "func" "(" FuncParams? ")" ("->" Type)?
+    fn parse_func_signature(&mut self) -> ParseResult<(Vec<Type>, Type)> {
+        self.expect(TokenKind::Func)?;
+        self.expect(TokenKind::LParen)?;
+        let mut param_names: Vec<&'a str> = Vec::new();
+        let mut param_types = Vec::new();
+        self.parse_list(TokenKind::RParen, |p| {
+            let name_token = p.expect(TokenKind::Ident)?;
+            if param_names.contains(&name_token.body) {
+                return Err(p.error_at(
+                    name_token,
+                    format!("duplicate parameter '{}'", name_token.body),
+                ));
+            }
+            param_names.push(name_token.body);
+            p.expect(TokenKind::Colon)?;
+            param_types.push(p.parse_type()?);
+            Ok(())
+        })?;
+        let return_type = if self.try_eat(TokenKind::Arrow).is_some() {
+            self.parse_type()?
+        } else {
+            Type::void()
+        };
+        Ok((param_types, return_type))
+    }
+
+    /// ConstDef = "const" "{" Expr "}";
+    ///
+    /// The value expression is skipped, it is parsed after all declarations.
+    fn parse_const(&mut self) -> ParseResult<DefKind> {
+        self.expect(TokenKind::Const)?;
+        if self.peek_kind() != Some(TokenKind::LBrace) {
+            return Err(self.unexpected(&format!("{}", TokenKind::LBrace)));
+        }
+        let open_pos = self.pos;
+        self.skip_balanced()?;
+        if self.pos == open_pos + 2 {
+            // Only "{" "}".
+            return Err(self.error_at(&self.tokens[open_pos + 1], "expected expression"));
+        }
+        Ok(DefKind::Const(ConstDef {
+            region: RegionContext::new(),
+            value: None,
+        }))
+    }
+
+    /// GlobalDef = "global" "{" Type "}";
+    fn parse_global(&mut self) -> ParseResult<DefKind> {
+        self.expect(TokenKind::Global)?;
+        self.expect(TokenKind::LBrace)?;
+        let typ = self.parse_type()?;
+        self.expect(TokenKind::RBrace)?;
+        Ok(DefKind::Global(GlobalDef { typ }))
+    }
+
+    /// Type = TypePrimitive | TypeDef | TypeArray | TypePointer | TypeFunction;
+    fn parse_type(&mut self) -> ParseResult<Type> {
+        let primitive = match self.peek_kind() {
+            Some(TokenKind::Void) => Some(BasicType::Void),
+            Some(TokenKind::Bool) => Some(BasicType::Bool),
+            Some(TokenKind::CharKw) => Some(BasicType::Char),
+            Some(TokenKind::I8) => Some(BasicType::I8),
+            Some(TokenKind::I16) => Some(BasicType::I16),
+            Some(TokenKind::I32) => Some(BasicType::I32),
+            Some(TokenKind::I64) => Some(BasicType::I64),
+            Some(TokenKind::I128) => Some(BasicType::I128),
+            Some(TokenKind::Isize) => Some(BasicType::Isize),
+            Some(TokenKind::U8) => Some(BasicType::U8),
+            Some(TokenKind::U16) => Some(BasicType::U16),
+            Some(TokenKind::U32) => Some(BasicType::U32),
+            Some(TokenKind::U64) => Some(BasicType::U64),
+            Some(TokenKind::U128) => Some(BasicType::U128),
+            Some(TokenKind::Usize) => Some(BasicType::Usize),
+            _ => None,
+        };
+        if let Some(basic_type) = primitive {
+            self.pos += 1;
+            return Ok(Type::basic(basic_type));
+        }
+
+        match self.peek_kind() {
+            Some(TokenKind::Ident) => self.parse_def_ref_type(),
+            Some(TokenKind::Asterisk) => {
+                self.pos += 1;
+                let mut pointee = self.parse_type()?;
+                pointee.pointer_depth += 1;
+                Ok(pointee)
+            }
+            Some(TokenKind::LSBracket) => {
+                // TypeArray = "[" Type ";" Expr "]";
+                self.pos += 1;
+                let elem_type = self.parse_type()?;
+                self.expect(TokenKind::Semi)?;
+                let length = self.parse_array_length()?;
+                self.expect(TokenKind::RSBracket)?;
+                Ok(Type::for_array(length, elem_type))
+            }
+            Some(TokenKind::Func) => {
+                let (inputs, output) = self.parse_func_signature()?;
+                Ok(Type::for_function(inputs, output))
+            }
+            _ => Err(self.unexpected("type")),
+        }
+    }
+
+    /// The length of an array type.
+    ///
+    /// Only integer literals are supported, because const expressions are not
+    /// parsed at the declaration level.
+    ///
+    /// TODO: support const expressions as array lengths (e.g. `[u8; N]` or
+    /// `[u8; 2 * N]`).
+    fn parse_array_length(&mut self) -> ParseResult<usize> {
+        let token = self.peek().ok_or_else(|| self.unexpected("array length"))?;
+        if token.kind != TokenKind::Int {
+            return Err(self.error_at(token, "array length must be an integer literal"));
+        }
+        self.pos += 1;
+
+        let digits: String = token.body.chars().filter(|&c| c != '_').collect();
+        let (radix, digits) = if let Some(d) = digits
+            .strip_prefix("0x")
+            .or_else(|| digits.strip_prefix("0X"))
+        {
+            (16, d)
+        } else if let Some(d) = digits
+            .strip_prefix("0b")
+            .or_else(|| digits.strip_prefix("0B"))
+        {
+            (2, d)
+        } else {
+            (10, digits.as_str())
+        };
+        usize::from_str_radix(digits, radix)
+            .map_err(|_| self.error_at(token, "array length is too large"))
+    }
+
+    /// TypeDef = DefRef;
+    /// DefRef = ident ("::" ident)*;
+    ///
+    /// Resolves the definition, which must be a type that is already declared.
+    fn parse_def_ref_type(&mut self) -> ParseResult<Type> {
+        let first = self.expect(TokenKind::Ident)?;
+        let mut name = first.body.to_string();
+        let mut last = first;
+        while self.try_eat(TokenKind::DColon).is_some() {
+            last = self.expect(TokenKind::Ident)?;
+            name += "::";
+            name += last.body;
+        }
+        let loc = Loc {
+            source_file: first.loc.source_file,
+            start: first.loc.start,
+            end: last.loc.end,
+        };
+
+        // TODO: resolve paths into imported files (e.g. `c::Foo`). For now the
+        // joined path is looked up as a local name, so these are always unknown.
+        let Some(def_ref) = self.program.lookup_def(&name) else {
+            return Err(ParseError {
+                loc,
+                message: format!("unknown type '{name}'"),
+            });
+        };
+        match &self.program.def(def_ref).kind {
+            DefKind::Struct(_) => Ok(Type::for_struct(def_ref)),
+            DefKind::Enum(_) => Ok(Type::for_enum(def_ref)),
+            DefKind::Alias(alias) => Ok(alias.aliased.clone()),
+            DefKind::Func(_) | DefKind::Const(_) | DefKind::Global(_) => Err(ParseError {
+                loc,
+                message: format!("'{name}' is not a type"),
+            }),
+        }
+    }
+
+    /// Skips an expression, up to but excluding the first ',', or closing
+    /// bracket that is not nested inside the expression.
+    fn skip_expr(&mut self) -> ParseResult<()> {
+        let start = self.pos;
+        while let Some(kind) = self.peek_kind() {
+            match kind {
+                TokenKind::Comma | TokenKind::RParen | TokenKind::RBrace | TokenKind::RSBracket => {
+                    break;
+                }
+                TokenKind::LParen | TokenKind::LBrace | TokenKind::LSBracket => {
+                    self.skip_balanced()?
+                }
+                _ => self.pos += 1,
+            }
+        }
+        if self.pos == start {
+            return Err(self.unexpected("expression"));
+        }
+        Ok(())
+    }
+
+    /// Skips an opening bracket at the current position, and everything up to
+    /// and including the matching closing bracket.
+    fn skip_balanced(&mut self) -> ParseResult<()> {
+        let mut stack: Vec<&'t Token<'a>> = Vec::new();
+        loop {
+            let Some(token) = self.peek() else {
+                let open = stack.last().expect("skip_balanced starts at a bracket");
+                return Err(self.error_at(open, format!("unclosed {}", open.kind)));
+            };
+            self.pos += 1;
+            match token.kind {
+                TokenKind::LParen | TokenKind::LBrace | TokenKind::LSBracket => stack.push(token),
+                TokenKind::RParen | TokenKind::RBrace | TokenKind::RSBracket => {
+                    let Some(open) = stack.pop() else {
+                        return Err(self.error_at(token, format!("unexpected {}", token.kind)));
+                    };
+                    let expected = match open.kind {
+                        TokenKind::LParen => TokenKind::RParen,
+                        TokenKind::LBrace => TokenKind::RBrace,
+                        _ => TokenKind::RSBracket,
+                    };
+                    if token.kind != expected {
+                        return Err(self.error_at(
+                            token,
+                            format!(
+                                "expected {expected} to close {}, found {}",
+                                open.kind, token.kind
+                            ),
+                        ));
+                    }
+                    if stack.is_empty() {
+                        return Ok(());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::assert_matches;
+
+    use super::*;
+    use crate::ir::InFilePos;
+    use crate::parse::lexer::lex;
+
+    /// Parses each source in order, one definition per source.
+    fn parse_all(sources: &[&str]) -> (Program, Vec<ParseResult<DefRef>>) {
+        let mut program = Program::new();
+        let file = program.add_source_file("test.db");
+        let mut results = Vec::new();
+        for source in sources {
+            let mut tokens = Vec::new();
+            lex(source, file, InFilePos::start_of_file(), &mut tokens).unwrap();
+            results.push(parse_decl(&mut program, &tokens));
+        }
+        (program, results)
+    }
+
+    fn parse_ok(sources: &[&str]) -> (Program, Vec<DefRef>) {
+        let (program, results) = parse_all(sources);
+        let defs = results.into_iter().map(|r| r.unwrap()).collect();
+        (program, defs)
+    }
+
+    fn parse_err(sources: &[&str]) -> String {
+        let (_, mut results) = parse_all(sources);
+        let last = results.pop().unwrap();
+        for r in results {
+            r.unwrap();
+        }
+        last.unwrap_err().message
+    }
+
+    #[test]
+    fn struct_def() {
+        let (program, defs) = parse_ok(&[
+            "def Inner = struct {}",
+            "def Point = struct { x: i32, y: *Inner, z: [u8; 0x1_0], }",
+        ]);
+        let def = program.def(defs[1]);
+        assert_eq!(def.name, "Point");
+        let DefKind::Struct(s) = &def.kind else {
+            panic!("expected struct");
+        };
+        let names: Vec<_> = s.fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["x", "y", "z"]);
+        assert_matches!(s.fields[0].field_type.basic_type, BasicType::I32);
+        assert_eq!(s.fields[1].field_type.pointer_depth, 1);
+        assert_matches!(s.fields[1].field_type.basic_type, BasicType::Struct(_));
+        let BasicType::Array(arr) = &s.fields[2].field_type.basic_type else {
+            panic!("expected array");
+        };
+        assert_eq!(arr.length, 16);
+        assert_matches!(arr.elem_type.basic_type, BasicType::U8);
+    }
+
+    #[test]
+    fn enum_def() {
+        let (program, defs) =
+            parse_ok(&["def Color = enum { RED, GREEN = (1 + 2) * 3, BLUE = f(1, 2), }"]);
+        let DefKind::Enum(e) = &program.def(defs[0]).kind else {
+            panic!("expected enum");
+        };
+        assert_eq!(e.alts, ["RED", "GREEN", "BLUE"]);
+    }
+
+    #[test]
+    fn alias_def() {
+        let (program, defs) = parse_ok(&[
+            "def Color = enum { RED }",
+            "def C = alias Color",
+            "def D = alias C",
+        ]);
+        let DefKind::Alias(a) = &program.def(defs[2]).kind else {
+            panic!("expected alias");
+        };
+        assert_matches!(a.aliased.basic_type, BasicType::Enum(_));
+    }
+
+    #[test]
+    fn func_def() {
+        let (program, defs) = parse_ok(&[
+            "def Point = struct { x: i32 }",
+            "def Point::len = func(p: *Point, f: func(a: i32) -> bool,) -> i64 {\n  if (x) { return {}; }\n}",
+            "def main = func() {}",
+        ]);
+        let def = program.def(defs[1]);
+        assert_eq!(def.name, "Point::len");
+        let DefKind::Func(f) = &def.kind else {
+            panic!("expected func");
+        };
+        assert_eq!(f.param_types.len(), 2);
+        assert_matches!(f.param_types[1].basic_type, BasicType::Function(_));
+        assert_matches!(f.return_type.basic_type, BasicType::I64);
+
+        let DefKind::Func(f) = &program.def(defs[2]).kind else {
+            panic!("expected func");
+        };
+        assert!(f.param_types.is_empty());
+        assert_matches!(f.return_type.basic_type, BasicType::Void);
+    }
+
+    #[test]
+    fn const_and_global_def() {
+        let (program, defs) = parse_ok(&["def N = const { 1 + 2 }", "def G = global { **u8 }"]);
+        assert_matches!(
+            program.def(defs[0]).kind,
+            DefKind::Const(ConstDef { value: None, .. })
+        );
+        let DefKind::Global(g) = &program.def(defs[1]).kind else {
+            panic!("expected global");
+        };
+        assert_eq!(g.typ.pointer_depth, 2);
+        assert_matches!(g.typ.basic_type, BasicType::U8);
+    }
+
+    #[test]
+    fn errors() {
+        assert_eq!(parse_err(&["def A = struct { b: B }"]), "unknown type 'B'");
+        assert_eq!(
+            parse_err(&["def f = func() {}", "def A = global { f }"]),
+            "'f' is not a type"
+        );
+        assert_eq!(
+            parse_err(&["def A = struct {}", "def A = struct {}"]),
+            "duplicate definition of 'A'"
+        );
+        assert_eq!(
+            parse_err(&["def A = struct { x: i32, x: i32 }"]),
+            "duplicate field 'x'"
+        );
+        assert_eq!(
+            parse_err(&["def A = global { i32 } x"]),
+            "unexpected IDENT after end of definition"
+        );
+        assert_eq!(
+            parse_err(&["def A = global { i32"]),
+            "expected RBRACE, found end of definition"
+        );
+        assert_eq!(
+            parse_err(&["def f = func() { ( }"]),
+            "expected RPAREN to close LPAREN, found RBRACE"
+        );
+        assert_eq!(parse_err(&["def f = func() { {}"]), "unclosed LBRACE");
+        assert_eq!(
+            parse_err(&["def A = enum {}"]),
+            "enum must have at least one alternative"
+        );
+        assert_eq!(parse_err(&["def A = const {}"]), "expected expression");
+        assert_eq!(
+            parse_err(&["def A = global { [i32; N] }"]),
+            "array length must be an integer literal"
+        );
+        assert_eq!(
+            parse_err(&["def A = 5"]),
+            "expected definition kind, found INT"
+        );
+    }
 }

@@ -118,6 +118,10 @@ impl Program {
     pub fn lookup_def(&self, name: &str) -> Option<DefRef> {
         self.name_to_def.get(name).copied()
     }
+
+    pub fn def(&self, def: DefRef) -> &Def {
+        &self.defs[def.offset as usize]
+    }
 }
 
 /// Context for an executable code region with one or more blocks of operations
