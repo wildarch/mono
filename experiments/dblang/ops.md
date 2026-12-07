@@ -66,23 +66,27 @@ Signedness is decided either by the operand type or by separate ops; pick one co
 ## Statements and Structured Control Flow
 | Op | Covers |
 |---|---|
-| `IF` (cond; then-region, else-region) | `if`/`else`, `else if` (nested `IF` inside the else-region) |
+| `IF` (cond; then-region, else-region; optional result type) | `if`/`else`, `else if` (nested `IF` inside the else-region) |
 | `LOOP` with separate **cond**, **body** and **step** regions, plus a "test first / test last" flag | `while`, `do … while`, `for` |
-| **`SWITCH`** (scrutinee; ordered case regions, each with a list of constant values or `default`) | `switch` |
-| **`FALLTHROUGH`** terminator, or implicit fallthrough at the end of a case region | C fallthrough |
-| `BREAK` (**target**: loop or switch) | `break` |
-| **`CONTINUE`** (target loop) | `continue` |
+| `IF` chain (no dedicated op) | `switch` |
+| `BREAK` (innermost enclosing loop) | `break` |
+| **`CONTINUE`** (innermost enclosing loop) | `continue` |
 | `RETURN` (0 or 1 operand) | `return`, `return e` |
 | **`YIELD`** | terminator for value-producing regions (the loop cond, `IF` with results) |
 
 Non-obvious requirements:
 - **Loops need a separate step region** because `continue` in a `for` must still run the step clause.
   A single `LOOP { body }` with an `IF … BREAK` at the top would skip the step.
-- **`BREAK` and `CONTINUE` need an explicit target.**
-  A `break` can sit inside an `if` inside a `case`, and a `continue` inside a `switch` targets the enclosing loop.
-  "Innermost enclosing" is not the same construct for both: `break` exits the `switch`, `continue` goes to the loop.
-- **Fallthrough means `SWITCH` cannot simply be a chain of `IF`s.**
-  Use ordered case regions with fallthrough, or let `SWITCH` be the one place that allows a small unstructured CFG.
+- **`BREAK` and `CONTINUE` have no operands: both act on the innermost enclosing `LOOP`.**
+  There is no labeled `break`, and `switch` is not a target, so the nesting alone determines the loop, even when the `break` sits inside several nested `IF`s.
+  They can only appear in a loop's body region, because expressions and the `for` step clause cannot contain them.
+- **`IF` produces a result through `YIELD`.**
+  An `IF` whose result type is not `void` ends both regions with `YIELD v`, and `v` becomes the `IF`'s result.
+  A statement-level `IF` has result type `void`, and its regions do not yield.
+- **`switch` has no fallthrough, so it behaves like a nested `if`.**
+  Each case runs only its own statements and then continues after the `switch`.
+  `switch (x) { case 1: case 2: A default: B }` lowers to `IF (x == 1 || x == 2) { A } else { B }`; a `default` that is not last still becomes the final `else`.
+  `switch` is therefore not a break target: `break` and `continue` inside a case act on the enclosing loop, as they would inside an `if`.
 
 ## Definition Level (not ops)
 - `func`: a region whose entry block takes the parameters as block arguments.
@@ -101,18 +105,16 @@ These affect the op set:
    It could be `*char`, `*u8` or `[char; N]`, and the answer decides what `CONST_STRING` returns.
 3. **There is no null pointer literal.**
    The options are `cast<*T>(0)` (int→ptr `CAST` on a constant) or a dedicated literal.
-4. **`let` scoping inside `switch` cases is unclear.**
-   `SwitchCase` holds bare `Stmt*`, not a `Block`.
-   A `let` in `case 1` could be visible but uninitialized in `case 2` when control jumps straight to `case 2`, as in C.
-   Either scope each case or forbid this.
+4. **`let` scoping inside `switch` cases.**
+   Without fallthrough, each case becomes its own `IF` region, so a `let` is scoped to its case.
 5. **Member-call receiver passing is unspecified.**
    Is `x.f()` passed `x` by value or `&x`? What does `p->f()` mean?
 6. **Omitted struct fields are unspecified.**
    This determines whether `UNDEF`/`ZERO` is needed.
 
 ## Changes to the Current `OpKind`
-- Add: `CONTINUE`, `SWITCH`, `YIELD`, `CALL_INDIRECT`, `ELEM_PTR`, `PTR_DIFF`, `GLOBAL_ADDR`, `CONST_STRING`, `CONST_FLOAT`, `NEG`, `BIT_NOT`, aggregate construction ops.
-- Change: `IF` gets results, `BREAK` gets a target, `AND`/`OR` are explicitly bitwise.
+- Add: `CONTINUE`, `YIELD`, `CALL_INDIRECT`, `ELEM_PTR`, `PTR_DIFF`, `GLOBAL_ADDR`, `CONST_STRING`, `CONST_FLOAT`, `NEG`, `BIT_NOT`, aggregate construction ops.
+- Change: `IF` gets results, `LOOP` gets cond and step regions and a test-first flag, `AND`/`OR` are explicitly bitwise.
 
 ## Extra Data
 Some ops require data beyond a result type and operands:

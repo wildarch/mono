@@ -9,6 +9,7 @@ pub enum OpKind {
     Return(ReturnOp),
     Continue(ContinueOp),
     Break(BreakOp),
+    Yield(YieldOp),
     Const(ConstOp),
     Call(CallOp),
     CallIndirect(CallIndirectOp),
@@ -47,7 +48,10 @@ pub struct IfOp {
 
 #[derive(Debug)]
 pub struct LoopOp {
+    pub cond: BlockRef,
     pub body: BlockRef,
+    pub step: BlockRef,
+    pub flags: LoopFlags,
 }
 
 #[derive(Debug)]
@@ -60,6 +64,11 @@ pub struct ContinueOp;
 
 #[derive(Debug)]
 pub struct BreakOp;
+
+#[derive(Debug)]
+pub struct YieldOp {
+    pub val: Value,
+}
 
 #[derive(Debug)]
 pub struct ConstOp {
@@ -192,20 +201,43 @@ impl<'a> OpBuilder<'a> {
         self.insert_op(loc, result_type, OpKind::Param(ParamOp { param_idx }))
     }
 
-    pub fn build_if(&mut self, loc: Loc, cond: Value, if_branch: BlockRef, else_branch: BlockRef) {
+    pub fn build_if(
+        &mut self,
+        loc: Loc,
+        result_type: Type,
+        cond: Value,
+        if_branch: BlockRef,
+        else_branch: BlockRef,
+    ) -> Value {
         self.insert_op(
             loc,
-            Type::void(),
+            result_type,
             OpKind::If(IfOp {
                 cond,
                 if_branch,
                 else_branch,
             }),
-        );
+        )
     }
 
-    pub fn build_loop(&mut self, loc: Loc, body: BlockRef) {
-        self.insert_op(loc, Type::void(), OpKind::Loop(LoopOp { body }));
+    pub fn build_loop(
+        &mut self,
+        loc: Loc,
+        cond: BlockRef,
+        body: BlockRef,
+        step: BlockRef,
+        flags: LoopFlags,
+    ) {
+        self.insert_op(
+            loc,
+            Type::void(),
+            OpKind::Loop(LoopOp {
+                cond,
+                body,
+                step,
+                flags,
+            }),
+        );
     }
 
     pub fn build_return(&mut self, loc: Loc, val: Value) {
@@ -218,6 +250,10 @@ impl<'a> OpBuilder<'a> {
 
     pub fn build_break(&mut self, loc: Loc) {
         self.insert_op(loc, Type::void(), OpKind::Break(BreakOp));
+    }
+
+    pub fn build_yield(&mut self, loc: Loc, val: Value) {
+        self.insert_op(loc, Type::void(), OpKind::Yield(YieldOp { val }));
     }
 
     pub fn build_const(&mut self, loc: Loc, result_type: Type, value: Const) -> Value {

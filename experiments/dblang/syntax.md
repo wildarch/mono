@@ -177,7 +177,8 @@ The bodies of `if`, `else`, `switch`, `while`, `do` and `for` are always blocks,
 `else if` is allowed without braces around the nested `if`.
 
 Labels only exist as `case` and `default` labels directly inside a `switch`, and there is no `goto`.
-As in C, execution falls through from one case to the next unless it reaches a `break`.
+Unlike C, there is no fallthrough: a case runs only its own statements and then continues after the `switch`, so a `switch` behaves like a chain of `if`/`else if`.
+A `switch` is not a target for `break` or `continue`: inside a case, both act on the enclosing loop.
 Case expressions must be constant, which is checked after parsing.
 
 A `let` in the first clause of a `for` is scoped to the loop.

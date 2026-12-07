@@ -34,15 +34,21 @@ OPS = [
         OpField("cond", "Value"),
         OpField("if_branch", "BlockRef"),
         OpField("else_branch", "BlockRef"),
-    ], returns=False),
+    ]),  # result type is void for a statement-level if
     Op("Loop", [
+        OpField("cond", "BlockRef"),
         OpField("body", "BlockRef"),
+        OpField("step", "BlockRef"),
+        OpField("flags", "LoopFlags"),
     ], returns=False),
     Op("Return", [
         OpField("val", "Value"),
     ], returns=False),
     Op("Continue", [], returns=False),
     Op("Break", [], returns=False),
+    Op("Yield", [
+        OpField("val", "Value"),
+    ], returns=False),
     Op("Const", [
         OpField("value", "Const"),
     ]),

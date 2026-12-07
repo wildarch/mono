@@ -40,6 +40,12 @@ pub enum Comparator {
     Ge,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct LoopFlags {
+    /// Evaluate cond before the first iteration (`while`, `for`) rather than after it (`do … while`).
+    pub test_first: bool,
+}
+
 #[derive(Debug)]
 pub struct Operation {
     // TODO: loc

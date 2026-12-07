@@ -1,7 +1,7 @@
 What would be unclear to someone implementing parse_def from the docs alone
 
 The IR can't express what ops.md says the language needs
-1. Control flow. ops.md asks for a step region for loops, break/continue with a target, a Switch op, and If with results plus Yield. The Rust IR has none of these: Loop has only a body, and Break/Continue have no target. Someone starting fresh would have to either extend the IR or invent workarounds like my flag and temporary-variable tricks. This needs a decision.
+1. [FIXED] Control flow. ops.md asks for a step region for loops, break/continue with a target, a Switch op, and If with results plus Yield. The Rust IR has none of these: Loop has only a body, and Break/Continue have no target. Someone starting fresh would have to either extend the IR or invent workarounds like my flag and temporary-variable tricks. This needs a decision.
 2. Missing ops:
    - ElemPtr for indexing and pointer arithmetic.
    - PtrDiff for p - q.
@@ -12,7 +12,7 @@ The IR can't express what ops.md says the language needs
    - Is Alloca(size) a size in bytes or an element count, and what is its result type?
    - Should allocations go where the let is, or in the entry block?
    - Do the blocks of an If continue to the op after it?
-   - Do Break/Continue act on the innermost Loop?
+   - [FIXED] Do Break/Continue act on the innermost Loop?
    - Which source span does each op's location cover?
 4. No null-pointer constant, and no isize/usize variants in Const. Testing a pointer in if (p) or !p means comparing it to zero, and there is no constant to compare against.
 5. No way to compare types. Type doesn't implement PartialEq, but rules like "must have the same type" need it.
@@ -29,7 +29,7 @@ Spec gaps
     - Is it an error for a non-void function to reach its end without returning? Or to use return e; in a void function, or return; in a non-void one?
     - Is a += b defined as a = a + b, so u8 += 1 converts back to u8?
     - Do ++/-- work on pointers, floats or bool?
-    - Is a let inside one case visible in the next?
+    - [FIXED] Is a let inside one case visible in the next?
 14. Small typing gaps. sizeof and alignof presumably return usize, but it isn't written down. Can structs be compared with ==? The new rules imply no.
 
 Implementation gaps outside parse_def
