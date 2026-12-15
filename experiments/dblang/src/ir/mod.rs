@@ -20,7 +20,7 @@ pub struct BlockRef {
     offset: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DefRef {
     offset: u32,
 }
@@ -68,11 +68,13 @@ pub enum Const {
     I32(i32),
     I64(i64),
     I128(i128),
+    Isize(isize),
     U8(u8),
     U16(u16),
     U32(u32),
     U64(u64),
     U128(u128),
+    Usize(usize),
     F32(f32),
     F64(f64),
     Bytes(Vec<u8>),

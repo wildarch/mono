@@ -5,7 +5,7 @@ use crate::ir::{
     DefRef,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BasicType {
     Unresolved,
     Void,
@@ -31,19 +31,19 @@ pub enum BasicType {
     Function(Arc<Box<FunctionTypeInfo>>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Type {
     pub basic_type: BasicType,
     pub pointer_depth: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArrayTypeInfo {
     pub length: usize,
     pub elem_type: Type,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FunctionTypeInfo {
     pub inputs: Vec<Type>,
     pub output: Type,
@@ -90,5 +90,53 @@ impl fmt::Display for Type {
             f.write_str("*")?;
         }
         write!(f, "{:?}", self.basic_type)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ir::{Def, DefKind, Program, StructDef};
+
+    use super::*;
+
+    #[test]
+    fn type_equality() {
+        let i32_type = Type::basic(BasicType::I32);
+        let i32_ptr = Type {
+            basic_type: BasicType::I32,
+            pointer_depth: 1,
+        };
+        assert_eq!(i32_type, Type::basic(BasicType::I32));
+        assert_ne!(i32_type, Type::basic(BasicType::U32));
+        assert_ne!(i32_type, i32_ptr);
+
+        // Compound types compare by structure, not by allocation.
+        let array = Type::for_array(4, i32_type.clone());
+        assert_eq!(array, Type::for_array(4, i32_type.clone()));
+        assert_ne!(array, Type::for_array(5, i32_type.clone()));
+        assert_ne!(array, Type::for_array(4, i32_ptr.clone()));
+
+        let func = Type::for_function(vec![i32_type.clone()], Type::void());
+        assert_eq!(
+            func,
+            Type::for_function(vec![i32_type.clone()], Type::void())
+        );
+        assert_ne!(func, Type::for_function(vec![i32_ptr], Type::void()));
+        assert_ne!(func, Type::for_function(vec![i32_type.clone()], i32_type));
+    }
+
+    #[test]
+    fn structs_compare_by_definition() {
+        let mut program = Program::new();
+        let mut add_struct = |name: &str| {
+            program.add_def(Def {
+                name: name.to_string(),
+                kind: DefKind::Struct(StructDef { fields: Vec::new() }),
+            })
+        };
+        let a = add_struct("A");
+        let b = add_struct("B");
+        assert_eq!(Type::for_struct(a), Type::for_struct(a));
+        assert_ne!(Type::for_struct(a), Type::for_struct(b));
     }
 }

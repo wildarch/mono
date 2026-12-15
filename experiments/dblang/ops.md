@@ -21,7 +21,7 @@ It refers to the variable's `ALLOCA` result, or to the function's entry block ar
 ## Memory and Addresses (lvalues)
 | Op | Covers |
 |---|---|
-| `ALLOCA` (type) | each `let` and each spilled parameter; temporaries for struct and array literals |
+| `ALLOCA` (size; result type `*T`) | each `let` and each spilled parameter; temporaries for struct and array literals |
 | `LOAD` / `STORE` | reading an lvalue, `=`, the read-modify-write of compound assignment, `++`/`--`, unary `*` in rvalue position. Must also work on aggregate types for struct/array assignment. |
 | `FIELD_PTR` (ptr, field index) | `e.f` on an lvalue; `e->f` is `FIELD_PTR(LOAD e)` |
 | **`ELEM_PTR`** (ptr, index) | `e[i]` on an array lvalue or a pointer (`p[i]` ≡ `*(p+i)`); pointer `+`/`-` integer |
@@ -29,6 +29,11 @@ It refers to the variable's `ALLOCA` result, or to the function's entry block ar
 | **`EXTRACT_FIELD` / `EXTRACT_ELEM`**, or spill to a temporary `ALLOCA` | `.f` or `[i]` on an rvalue aggregate, e.g. `make_point().x` or `[1, 2, 3][i]` |
 
 Unary `&` produces no op, because the lvalue already is an address.
+
+**`ALLOCA`'s `size` is a `usize` element count, not a byte count.**
+The result type is always a pointer `*T`, and `ALLOCA` reserves enough stack space for `size` elements of its pointee type `T`.
+A `let` of type `T` is an `ALLOCA` with result type `*T` and size 1.
+This includes arrays: `let a: [i32; 4]` has result type `*[i32; 4]` and size 1, not `*i32` and size 4.
 
 ## Aggregate Construction
 | Op | Covers |

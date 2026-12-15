@@ -9,13 +9,13 @@ The IR can't express what ops.md says the language needs
    - SizeOf/AlignOf, since struct layout isn't known yet.
    - A way to write return;, since Return.val is required.
 3. Unclear op meanings.
-   - Is Alloca(size) a size in bytes or an element count, and what is its result type?
+   - [FIXED] Is Alloca(size) a size in bytes or an element count, and what is its result type?
    - Should allocations go where the let is, or in the entry block?
    - Do the blocks of an If continue to the op after it?
    - [FIXED] Do Break/Continue act on the innermost Loop?
    - Which source span does each op's location cover?
-4. No null-pointer constant, and no isize/usize variants in Const. Testing a pointer in if (p) or !p means comparing it to zero, and there is no constant to compare against.
-5. No way to compare types. Type doesn't implement PartialEq, but rules like "must have the same type" need it.
+4. No null-pointer constant. [FIXED: Const has isize/usize variants.] Testing a pointer in if (p) or !p means comparing it to zero, and there is no constant to compare against.
+5. [FIXED] No way to compare types. Type doesn't implement PartialEq, but rules like "must have the same type" need it.
 
 Spec gaps
 6. Enums. Are enum values integers? What type do explicit = Expr values have? Can enums be compared, used in switch, or converted implicitly? Explicit values also have nowhere to be stored in EnumDef, and nothing says when they get parsed.

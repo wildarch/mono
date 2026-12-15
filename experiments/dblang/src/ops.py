@@ -66,7 +66,7 @@ OPS = [
     ]),
     Op("Alloca", [
         OpField("size", "Value"),
-    ]),
+    ]),  # size counts elements of the result type's pointee, not bytes
     Op("Cast", [
         OpField("input", "Value"),
     ]),
