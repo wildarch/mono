@@ -63,7 +63,16 @@ OPS = [
     Op("FieldPtr", [
         OpField("base", "Value"),
         OpField("field_idx", "u32"),
-    ]),
+    ]),  # for an array field, the result points to the first element
+    Op("ElemPtr", [
+        OpField("base", "Value"),
+        OpField("index", "Value"),
+    ]),  # base + index, counted in elements; the result has the type of base
+    Op("ArrayFill", [
+        OpField("target", "Value"),
+        OpField("value", "Value"),
+        OpField("count", "usize"),
+    ], returns=False),  # stores value in count consecutive elements
     Op("Alloca", [
         OpField("size", "Value"),
     ]),  # size counts elements of the result type's pointee, not bytes

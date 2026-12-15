@@ -1,6 +1,6 @@
 use crate::ir::{BlockRef, Const, RegionContext, Value};
 
-pub use super::Type;
+pub use super::{StorageType, Type};
 
 #[derive(Debug)]
 pub struct Def {
@@ -22,7 +22,7 @@ pub enum DefKind {
 #[derive(Debug)]
 pub struct StructField {
     pub name: String, // intern
-    pub field_type: Type,
+    pub field_type: StorageType,
 }
 
 #[derive(Debug)]
@@ -66,7 +66,7 @@ pub struct ConstDef {
 
 #[derive(Debug)]
 pub struct GlobalDef {
-    pub typ: Type,
+    pub typ: StorageType,
 }
 
 #[cfg(test)]

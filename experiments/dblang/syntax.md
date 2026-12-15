@@ -478,6 +478,8 @@ Operators with other rules:
 - Enum values can only be compared with `==` and `!=`, and only to a value of the same enum type.
   An enum is neither arithmetic nor scalar, so it cannot be an operand of any other operator above, or be used as a condition.
   A `switch` on an enum requires every `case` expression to have that same enum type.
+- Structs cannot be compared, not even with `==` and `!=`, and cannot be an operand of any other operator above or be used as a condition.
+- `sizeof(T)` and `alignof(T)` are constant expressions of type `usize`, and give the size and alignment of `T` in bytes.
 - `e[i]` requires `e` to be a pointer that supports pointer arithmetic and `i` an integer, and has the pointee type.
 - In `c ? a : b`, if `a` and `b` have arithmetic types, both are converted with the usual arithmetic conversions.
   If one is the literal `null` and the other has a pointer type, `null` is converted to that type.

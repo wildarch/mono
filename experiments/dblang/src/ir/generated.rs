@@ -14,6 +14,8 @@ pub enum OpKind {
     Call(CallOp),
     CallIndirect(CallIndirectOp),
     FieldPtr(FieldPtrOp),
+    ElemPtr(ElemPtrOp),
+    ArrayFill(ArrayFillOp),
     Alloca(AllocaOp),
     Cast(CastOp),
     Load(LoadOp),
@@ -91,6 +93,19 @@ pub struct CallIndirectOp {
 pub struct FieldPtrOp {
     pub base: Value,
     pub field_idx: u32,
+}
+
+#[derive(Debug)]
+pub struct ElemPtrOp {
+    pub base: Value,
+    pub index: Value,
+}
+
+#[derive(Debug)]
+pub struct ArrayFillOp {
+    pub target: Value,
+    pub value: Value,
+    pub count: usize,
 }
 
 #[derive(Debug)]
@@ -296,6 +311,28 @@ impl<'a> OpBuilder<'a> {
             result_type,
             OpKind::FieldPtr(FieldPtrOp { base, field_idx }),
         )
+    }
+
+    pub fn build_elem_ptr(
+        &mut self,
+        loc: Loc,
+        result_type: Type,
+        base: Value,
+        index: Value,
+    ) -> Value {
+        self.insert_op(loc, result_type, OpKind::ElemPtr(ElemPtrOp { base, index }))
+    }
+
+    pub fn build_array_fill(&mut self, loc: Loc, target: Value, value: Value, count: usize) {
+        self.insert_op(
+            loc,
+            Type::void(),
+            OpKind::ArrayFill(ArrayFillOp {
+                target,
+                value,
+                count,
+            }),
+        );
     }
 
     pub fn build_alloca(&mut self, loc: Loc, result_type: Type, size: Value) -> Value {

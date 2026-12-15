@@ -1,7 +1,7 @@
 use std::{fmt, sync::Arc};
 
 use crate::ir::{
-    BasicType::{Array, Enum, Struct},
+    BasicType::{Enum, Struct},
     DefRef,
 };
 
@@ -27,7 +27,6 @@ pub enum BasicType {
     // Compound/nested types
     Struct(DefRef),
     Enum(DefRef),
-    Array(Arc<Box<ArrayTypeInfo>>),
     Function(Arc<Box<FunctionTypeInfo>>),
 }
 
@@ -37,10 +36,18 @@ pub struct Type {
     pub pointer_depth: u32,
 }
 
+/// The declared type of a struct field or global.
+///
+/// Arrays only exist as storage: no expression has an array type. An array
+/// field or global evaluates to a pointer to its first element.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArrayTypeInfo {
-    pub length: usize,
-    pub elem_type: Type,
+pub enum StorageType {
+    Value(Type),
+    /// `length` consecutive elements of type `elem_type`.
+    Array {
+        elem_type: Type,
+        length: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,13 +70,6 @@ impl Type {
 
     pub fn for_enum(def: DefRef) -> Type {
         Type::basic(Enum(def))
-    }
-
-    pub fn for_array(length: usize, elem_type: Type) -> Type {
-        Type::basic(Array(Arc::new(Box::new(ArrayTypeInfo {
-            length,
-            elem_type,
-        }))))
     }
 
     pub fn for_function(inputs: Vec<Type>, output: Type) -> Type {
@@ -111,11 +111,6 @@ mod tests {
         assert_ne!(i32_type, i32_ptr);
 
         // Compound types compare by structure, not by allocation.
-        let array = Type::for_array(4, i32_type.clone());
-        assert_eq!(array, Type::for_array(4, i32_type.clone()));
-        assert_ne!(array, Type::for_array(5, i32_type.clone()));
-        assert_ne!(array, Type::for_array(4, i32_ptr.clone()));
-
         let func = Type::for_function(vec![i32_type.clone()], Type::void());
         assert_eq!(
             func,

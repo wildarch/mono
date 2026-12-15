@@ -1,66 +1,76 @@
-What would be unclear to someone implementing parse_def from the docs alone
+# TODO
+Open issues to resolve before and while implementing `parse_def`.
+Suggestions are proposals, not decisions.
 
-The IR can't express what ops.md says the language needs
-1. [FIXED] Control flow. ops.md asks for a step region for loops, break/continue with a target, a Switch op, and If with results plus Yield. The Rust IR has none of these: Loop has only a body, and Break/Continue have no target. Someone starting fresh would have to either extend the IR or invent workarounds like my flag and temporary-variable tricks. This needs a decision.
-2. Missing ops:
-   - ElemPtr for indexing and pointer arithmetic.
-   - PtrDiff for p - q.
-   - Something for using a constant or an enum value in an expression.
-   - SizeOf/AlignOf, since struct layout isn't known yet.
-   - A way to write return;, since Return.val is required.
-3. Unclear op meanings.
-   - [FIXED] Is Alloca(size) a size in bytes or an element count, and what is its result type?
-   - [FIXED] Should allocations go where the let is, or in the entry block?
-   - [FIXED] Do the blocks of an If continue to the op after it?
-   - [FIXED] Do Break/Continue act on the innermost Loop?
-   - [FIXED] Which source span does each op's location cover?
-4. [FIXED: Const has a Null variant, and the language a null keyword.] No null-pointer constant. Testing a pointer in if (p) or !p means comparing it to zero, and there is no constant to compare against.
-5. [FIXED] No way to compare types. Type doesn't implement PartialEq, but rules like "must have the same type" need it.
+## Spec: needed for `parse_def`
+1. **Scope of a `switch` case.**
+   A `let` is in scope until the end of the enclosing block, but the statements of a case are not a `Block`, so `syntax.md` makes it visible in later cases.
+   `ops.md` says that it is scoped to its case.
+   The lifetime of array literals, "until the end of the enclosing block", has the same problem.
+   - Suggestion: the statements of each case form their own block.
+2. **Constant expressions are not defined.**
+   `const` values, enum values, `case` labels and array sizes all need them.
+   - Which expressions are constant? In particular: calls, `&f`, `&global`, string literals, array literals and references to other constants.
+   - Suggestion: no calls. Enum values, `case` labels and array sizes must also have a value that is known at compile time, which excludes addresses.
+3. **Implicit conversion of `const` values.**
+   The value of a `const` is not in the list of places where implicit conversion happens, so `const: u8 { 1 }` is an error as written.
+   - Suggestion: convert it like the initializer of a `let` with a type.
+4. **Allowed explicit casts.**
+   Only casts between enums and integers are fully specified.
+   - What about pointer ↔ integer, enum ↔ `bool`/float, and structs?
+   - Suggestion: allow arithmetic ↔ arithmetic, pointer ↔ pointer, pointer ↔ integer and enum ↔ integer, and nothing else.
+5. **Float operands of integer operators.**
+   Nothing rules out floats for `%`, `&`, `^`, `|`, `~`, `<<` and `>>`, and the usual arithmetic conversions seem to allow `1.0 & 2`.
+   - Suggestion: an error for all of them.
+6. **`switch` rules.**
+   - Which types can be switched on? Suggestion: integers and enums.
+   - How are the `case` values of an integer `switch` converted?
+   - Are duplicate `case` values and multiple `default`s errors? Suggestion: yes, both.
+7. **What an alias can refer to.**
+   `syntax.md` allows any definition, but `parse_alias` and `AliasDef` only support types.
+   - Suggestion: only types. Also state that `P::CASE` and `P::f` work through an alias `P`.
+8. **Order of definitions.**
+   `syntax.md` does not require a definition to come before its use, but `parse_decl` rejects types that are not declared yet.
+   - Suggestion: allow any order, including structs that contain a pointer to themselves.
+   - Suggestion: an error for structs that contain themselves by value, and for constants or enum values that depend on themselves.
+9. **Errors that are only implied.**
+   - `break` or `continue` outside a loop.
+   - A `S::name` definition that is not a function, or where `S` is not a struct or enum. The parser currently accepts these.
+   - Two definitions with the same name in one file.
 
-Spec gaps
-6. Enums.
-   - [FIXED: they are represented as u32, but every enum is a distinct type.] Are enum values integers?
-   - [FIXED: any integer type, as long as the value fits in a u32.] What type do explicit = Expr values have?
-   - [FIXED: == and != within the same enum type, switch, and explicit casts only.] Can enums be compared, used in switch, or converted implicitly?
-   - [FIXED: in EnumAlt.value, which parse_def fills in after all declarations are parsed.] Explicit values have nowhere to be stored in EnumDef, and nothing says when they get parsed.
-7. Lvalues.
-   - [FIXED: all of them, with e.f and e[i] on an array only if e is an lvalue.] Which expressions can be assigned to: locals, parameters, globals, *p, e.f, e[i]?
-   - [FIXED: it is an error.] What does & on a non-lvalue do?
-   - [FIXED: removed.] The spec also says lvalues are "checked after parsing", which doesn't fit lowering straight to IR.
-8. Arrays.
-   - [FIXED: yes, except for the operand of &, the e in e[i], and array literals that initialize or are assigned to an array.] Do arrays turn into pointers when used as values?
-   - [FIXED: it is an error, all elements must have the same type.] How is the element type of [a, b] worked out when the elements have different types?
-   - [FIXED: empty array literals are not allowed.] What is the type of []?
-   - [FIXED: yes.] Does the integer-literal limit on array lengths also apply to N in [e; N]?
-9. Struct literals.
-   - [FIXED: yes, in declaration order.] Must every field be given?
-   - [FIXED: yes.] Is it an error to give a field twice?
-10. Methods.
-    - [FIXED: &x, so x must be an lvalue.] Does x.f() pass x or &x?
-    - [FIXED: it calls f with p as the first argument.] What does p->f() mean?
-    - [FIXED: defining such a member function is an error.] If a struct has both a field f (a function pointer) and a member function f, which one does x.f() call? Or is that an error?
-11. Names.
-    - [FIXED: yes, both.] Can a local shadow an outer local or a top-level definition?
-    - [FIXED: yes, it introduces a new variable.] Is redeclaring a name in the same scope allowed?
-    - [FIXED: the local.] Which wins when a local and a definition share a name?
-12. Function values.
-    - [FIXED: functions are not values, only function pointers (*func(..)) are.] Is a func(..) value pointer-sized?
-    - [FIXED: &f creates a function pointer.] Is &f allowed?
-    - [FIXED: parameters behave like let bindings, so both are allowed.] Can parameters be assigned to, or have their address taken?
-13. Statements.
-    - [FIXED: yes, if it can do so according to the rules for statements that always return.] Is it an error for a non-void function to reach its end without returning?
-    - [FIXED: yes, both.] Is it an error to use return e; in a void function, or return; in a non-void one?
-    - [FIXED: yes, but a is evaluated only once.] Is a += b defined as a = a + b, so u8 += 1 converts back to u8?
-    - [FIXED: only on integers and pointers.] Do ++/-- work on pointers, floats or bool?
-    - [FIXED] Is a let inside one case visible in the next?
-14. Small typing gaps. sizeof and alignof presumably return usize, but it isn't written down. Can structs be compared with ==? The new rules imply no.
+## Spec: semantics
+10. **Arithmetic.**
+    What happens on integer overflow, division by zero, shifts by a negative or too large amount, and casts of out-of-range floats to integers?
+    - Suggestion: overflow wraps. The others still need a decision.
+11. **Evaluation order** of operands, call arguments and the two sides of an assignment.
+    - Suggestion: left to right.
+12. **Struct layout.**
+    Field order, padding, and the size of a struct without fields. `sizeof` and `alignof` depend on this.
+    - Suggestion: same as C.
+13. **Zero-length arrays.**
+    Are `[T; 0]` and `[e; 0]` allowed? `[]` is not.
+    - Suggestion: no, the length must be at least 1.
+14. **Imports.**
+    - What if two imports end in the same name, or an import has the same name as a local definition?
+    - Can files import each other?
+    - Are the imports of an imported file visible?
 
-Implementation gaps outside parse_def
-15. Lexer. f32/f64 aren't lexer keywords yet, and parse_type doesn't handle them. Escape sequences in character and string literals are left undecoded. The spec's "checked after lexing" for '\x141' doesn't say who does the check.
-16. Plumbing.
-    - Program has no def_mut.
-    - parse_def needs to take the region out of the definition while it reads Program.
-    - parse_file calls parse_def without importing it, so the binary doesn't build.
-    - c::name paths into imported files are still a TODO.
+## IR
+15. **Missing ops.**
+    - `PtrDiff` for `p - q`.
+    - `return;`: `Return.val` is required, so a `void` function cannot return.
+    - `SizeOf`/`AlignOf`, unless they are folded to a constant, which requires item 12.
+    - A reference to a `const`: either a new op, or inline its value.
 
-Items 1–3 change the design the most; the rest are rules to write down. I'd settle 1–3 next, either by extending ops.py to match ops.md or by declaring the flag-based lowering the official approach.
+## Implementation
+16. **Escape sequences** in character and string literals are not decoded, and nothing checks that the value of `\x…` fits in a `u8`.
+17. **`Program` has no `def_mut`**, and `parse_def` needs to take the region out of a definition while it reads `Program`.
+18. **Paths into imported files**, e.g. `c::name`, are not resolved, and imports are not parsed. Depends on item 14.
+19. **Forward and self references to types** are rejected as unknown types. Depends on item 8.
+20. **Array lengths** must be integer literals. The spec allows this restriction, but constant expressions would be nicer. Depends on item 2.
+
+## Docs
+21. **`ops.md` is outdated.**
+    - Its open questions about `float_lit` and `string_lit` are settled, and the one about `switch` is item 1.
+    - It refers to `ir/Operation.h`, `Def.h` and `TypeImpl.h`, which are now Rust files.
+    - The ops in bold and "Changes to the Current `OpKind`" list ops that exist by now.

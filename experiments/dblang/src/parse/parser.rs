@@ -1,7 +1,7 @@
 use crate::{
     ir::{
         AliasDef, BasicType, Const, ConstDef, Def, DefKind, DefRef, EnumAlt, EnumDef, FuncDef,
-        GlobalDef, Loc, Program, RegionContext, StructDef, StructField, Type,
+        GlobalDef, Loc, Program, RegionContext, StorageType, StructDef, StructField, Type,
     },
     parse::{
         ParseError, ParseResult,
@@ -216,7 +216,7 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         self.parse_list(TokenKind::RBrace, |p| {
             let name_token = p.expect(TokenKind::Ident)?;
             p.expect(TokenKind::Colon)?;
-            let field_type = p.parse_type()?;
+            let field_type = p.parse_storage_type()?;
             if fields.iter().any(|f| f.name == name_token.body) {
                 return Err(
                     p.error_at(name_token, format!("duplicate field '{}'", name_token.body))
@@ -346,12 +346,27 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         }))
     }
 
-    /// GlobalDef = "global" ":" Type;
+    /// GlobalDef = "global" ":" StorageType;
     fn parse_global(&mut self) -> ParseResult<DefKind> {
         self.expect(TokenKind::Global)?;
         self.expect(TokenKind::Colon)?;
-        let typ = self.parse_type()?;
+        let typ = self.parse_storage_type()?;
         Ok(DefKind::Global(GlobalDef { typ }))
+    }
+
+    /// StorageType = Type | StorageArray;
+    /// StorageArray = "[" Type ";" Expr "]";
+    ///
+    /// Only for struct fields and globals, arrays are not allowed anywhere else.
+    fn parse_storage_type(&mut self) -> ParseResult<StorageType> {
+        if self.try_eat(TokenKind::LSBracket).is_none() {
+            return Ok(StorageType::Value(self.parse_type()?));
+        }
+        let elem_type = self.parse_type()?;
+        self.expect(TokenKind::Semi)?;
+        let length = self.parse_array_length()?;
+        self.expect(TokenKind::RSBracket)?;
+        Ok(StorageType::Array { elem_type, length })
     }
 
     /// ReturnType = Type | "void";
@@ -364,7 +379,7 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         self.parse_type()
     }
 
-    /// Type = TypePrimitive | TypeDef | TypeArray | TypePointer;
+    /// Type = TypePrimitive | TypeDef | TypePointer;
     fn parse_type(&mut self) -> ParseResult<Type> {
         let primitive = match self.peek_kind() {
             Some(TokenKind::Bool) => Some(BasicType::Bool),
@@ -403,15 +418,10 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
                 pointee.pointer_depth += 1;
                 Ok(pointee)
             }
-            Some(TokenKind::LSBracket) => {
-                // TypeArray = "[" Type ";" Expr "]";
-                self.pos += 1;
-                let elem_type = self.parse_type()?;
-                self.expect(TokenKind::Semi)?;
-                let length = self.parse_array_length()?;
-                self.expect(TokenKind::RSBracket)?;
-                Ok(Type::for_array(length, elem_type))
-            }
+            Some(TokenKind::LSBracket) => Err(self.error_at(
+                &self.tokens[self.pos],
+                "only a struct field or global can be an array, and arrays cannot be nested",
+            )),
             Some(TokenKind::Func) => Err(self.error_at(
                 &self.tokens[self.pos],
                 "a function is not a value, use a function pointer '*func(...)'",
@@ -424,7 +434,7 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         }
     }
 
-    /// The length of an array type.
+    /// The length of an array field or global.
     ///
     /// Only integer literals are supported, because const expressions are not
     /// parsed at the declaration level.
@@ -604,14 +614,24 @@ mod tests {
         };
         let names: Vec<_> = s.fields.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["x", "y", "z"]);
-        assert_matches!(s.fields[0].field_type.basic_type, BasicType::I32);
-        assert_eq!(s.fields[1].field_type.pointer_depth, 1);
-        assert_matches!(s.fields[1].field_type.basic_type, BasicType::Struct(_));
-        let BasicType::Array(arr) = &s.fields[2].field_type.basic_type else {
-            panic!("expected array");
-        };
-        assert_eq!(arr.length, 16);
-        assert_matches!(arr.elem_type.basic_type, BasicType::U8);
+        assert_eq!(
+            s.fields[0].field_type,
+            StorageType::Value(Type::basic(BasicType::I32))
+        );
+        assert_eq!(
+            s.fields[1].field_type,
+            StorageType::Value(Type {
+                basic_type: BasicType::Struct(defs[0]),
+                pointer_depth: 1,
+            })
+        );
+        assert_eq!(
+            s.fields[2].field_type,
+            StorageType::Array {
+                elem_type: Type::basic(BasicType::U8),
+                length: 16,
+            }
+        );
     }
 
     #[test]
@@ -679,13 +699,25 @@ mod tests {
         assert_matches!(f.param_types[0].basic_type, BasicType::Void);
         assert_eq!(f.param_types[0].pointer_depth, 1);
         assert_eq!(f.return_type, Type::void());
+        let DefKind::Global(g) = &program.def(defs[1]).kind else {
+            panic!("expected global");
+        };
+        assert_eq!(
+            g.typ,
+            StorageType::Array {
+                elem_type: Type {
+                    basic_type: BasicType::Void,
+                    pointer_depth: 2,
+                },
+                length: 2,
+            }
+        );
 
         for source in [
             "def A = global: void",
             "def A = const: void { 1 }",
             "def A = struct { x: void }",
             "def A = global: [void; 4]",
-            "def A = global: *[void; 4]",
             "def f = func(x: void) {}",
             "def f = func(g: *func(x: void)) {}",
         ] {
@@ -702,12 +734,17 @@ mod tests {
         let DefKind::Global(g) = &program.def(defs[0]).kind else {
             panic!("expected global");
         };
-        assert_matches!(g.typ.basic_type, BasicType::F32);
+        assert_eq!(g.typ, StorageType::Value(Type::basic(BasicType::F32)));
         let DefKind::Global(h) = &program.def(defs[1]).kind else {
             panic!("expected global");
         };
-        assert_matches!(h.typ.basic_type, BasicType::F64);
-        assert_eq!(h.typ.pointer_depth, 1);
+        assert_eq!(
+            h.typ,
+            StorageType::Value(Type {
+                basic_type: BasicType::F64,
+                pointer_depth: 1,
+            })
+        );
     }
 
     #[test]
@@ -721,8 +758,33 @@ mod tests {
         let DefKind::Global(g) = &program.def(defs[1]).kind else {
             panic!("expected global");
         };
-        assert_eq!(g.typ.pointer_depth, 2);
-        assert_matches!(g.typ.basic_type, BasicType::U8);
+        assert_eq!(
+            g.typ,
+            StorageType::Value(Type {
+                basic_type: BasicType::U8,
+                pointer_depth: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn arrays_are_storage_only() {
+        for source in [
+            "def A = global: [[i32; 4]; 4]",
+            "def A = global: *[i32; 4]",
+            "def A = struct { x: [[i32; 4]; 4] }",
+            "def A = struct { x: *[i32; 4] }",
+            "def A = const: [i32; 1] { [1] }",
+            "def f = func(x: [i32; 4]) {}",
+            "def f = func() -> [i32; 4] {}",
+            "def f = func(g: *func(x: [i32; 4])) {}",
+        ] {
+            assert_eq!(
+                parse_err(&[source]),
+                "only a struct field or global can be an array, and arrays cannot be nested",
+                "{source}"
+            );
+        }
     }
 
     #[test]
