@@ -11,24 +11,47 @@ The IR can't express what ops.md says the language needs
 3. Unclear op meanings.
    - [FIXED] Is Alloca(size) a size in bytes or an element count, and what is its result type?
    - [FIXED] Should allocations go where the let is, or in the entry block?
-   - Do the blocks of an If continue to the op after it?
+   - [FIXED] Do the blocks of an If continue to the op after it?
    - [FIXED] Do Break/Continue act on the innermost Loop?
-   - Which source span does each op's location cover?
-4. No null-pointer constant. [FIXED: Const has isize/usize variants.] Testing a pointer in if (p) or !p means comparing it to zero, and there is no constant to compare against.
+   - [FIXED] Which source span does each op's location cover?
+4. [FIXED: Const has a Null variant, and the language a null keyword.] No null-pointer constant. Testing a pointer in if (p) or !p means comparing it to zero, and there is no constant to compare against.
 5. [FIXED] No way to compare types. Type doesn't implement PartialEq, but rules like "must have the same type" need it.
 
 Spec gaps
-6. Enums. Are enum values integers? What type do explicit = Expr values have? Can enums be compared, used in switch, or converted implicitly? Explicit values also have nowhere to be stored in EnumDef, and nothing says when they get parsed.
-7. Lvalues. Which expressions can be assigned to: locals, parameters, globals, *p, e.f, e[i]? What does & on a non-lvalue do? The spec also says lvalues are "checked after parsing", which doesn't fit lowering straight to IR.
-8. Arrays. Do arrays turn into pointers when used as values? How is the element type of [a, b] worked out when the elements have different types, and what is the type of []? Does the integer-literal limit on array lengths also apply to N in [e; N]?
-9. Struct literals. Must every field be given? Is it an error to give a field twice?
-10. Methods. Does x.f() pass x or &x? What does p->f() mean?
-11. Names. Can a local shadow an outer local or a top-level definition? Is redeclaring a name in the same scope allowed? Which wins when a local and a definition share a name?
-12. Function values. Is a func(..) value pointer-sized? Is &f allowed? Can parameters be assigned to, or have their address taken?
+6. Enums.
+   - [FIXED: they are represented as u32, but every enum is a distinct type.] Are enum values integers?
+   - [FIXED: any integer type, as long as the value fits in a u32.] What type do explicit = Expr values have?
+   - [FIXED: == and != within the same enum type, switch, and explicit casts only.] Can enums be compared, used in switch, or converted implicitly?
+   - [FIXED: in EnumAlt.value, which parse_def fills in after all declarations are parsed.] Explicit values have nowhere to be stored in EnumDef, and nothing says when they get parsed.
+7. Lvalues.
+   - [FIXED: all of them, with e.f and e[i] on an array only if e is an lvalue.] Which expressions can be assigned to: locals, parameters, globals, *p, e.f, e[i]?
+   - [FIXED: it is an error.] What does & on a non-lvalue do?
+   - [FIXED: removed.] The spec also says lvalues are "checked after parsing", which doesn't fit lowering straight to IR.
+8. Arrays.
+   - [FIXED: yes, except for the operand of &, the e in e[i], and array literals that initialize or are assigned to an array.] Do arrays turn into pointers when used as values?
+   - [FIXED: it is an error, all elements must have the same type.] How is the element type of [a, b] worked out when the elements have different types?
+   - [FIXED: empty array literals are not allowed.] What is the type of []?
+   - [FIXED: yes.] Does the integer-literal limit on array lengths also apply to N in [e; N]?
+9. Struct literals.
+   - [FIXED: yes, in declaration order.] Must every field be given?
+   - [FIXED: yes.] Is it an error to give a field twice?
+10. Methods.
+    - [FIXED: &x, so x must be an lvalue.] Does x.f() pass x or &x?
+    - [FIXED: it calls f with p as the first argument.] What does p->f() mean?
+    - [FIXED: defining such a member function is an error.] If a struct has both a field f (a function pointer) and a member function f, which one does x.f() call? Or is that an error?
+11. Names.
+    - [FIXED: yes, both.] Can a local shadow an outer local or a top-level definition?
+    - [FIXED: yes, it introduces a new variable.] Is redeclaring a name in the same scope allowed?
+    - [FIXED: the local.] Which wins when a local and a definition share a name?
+12. Function values.
+    - [FIXED: functions are not values, only function pointers (*func(..)) are.] Is a func(..) value pointer-sized?
+    - [FIXED: &f creates a function pointer.] Is &f allowed?
+    - [FIXED: parameters behave like let bindings, so both are allowed.] Can parameters be assigned to, or have their address taken?
 13. Statements.
-    - Is it an error for a non-void function to reach its end without returning? Or to use return e; in a void function, or return; in a non-void one?
-    - Is a += b defined as a = a + b, so u8 += 1 converts back to u8?
-    - Do ++/-- work on pointers, floats or bool?
+    - [FIXED: yes, if it can do so according to the rules for statements that always return.] Is it an error for a non-void function to reach its end without returning?
+    - [FIXED: yes, both.] Is it an error to use return e; in a void function, or return; in a non-void one?
+    - [FIXED: yes, but a is evaluated only once.] Is a += b defined as a = a + b, so u8 += 1 converts back to u8?
+    - [FIXED: only on integers and pointers.] Do ++/-- work on pointers, floats or bool?
     - [FIXED] Is a let inside one case visible in the next?
 14. Small typing gaps. sizeof and alignof presumably return usize, but it isn't written down. Can structs be compared with ==? The new rules imply no.
 

@@ -21,5 +21,6 @@ impl InFilePos {
 pub struct Loc {
     pub source_file: SourceFileRef,
     pub start: InFilePos,
+    /// Exclusive: the position just past the last character.
     pub end: InFilePos,
 }

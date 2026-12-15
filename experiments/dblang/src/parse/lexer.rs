@@ -120,6 +120,7 @@ token_kinds! {
         Import => "IMPORT", "import",
         Isize => "ISIZE", "isize",
         Let => "LET", "let",
+        Null => "NULL", "null",
         Return => "RETURN", "return",
         Sizeof => "SIZEOF", "sizeof",
         Struct => "STRUCT", "struct",

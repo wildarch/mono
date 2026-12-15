@@ -186,7 +186,7 @@ experiments/dblang/parse/Lexer.test:5:35-36: RBRACE '}'
 alias alignof bool break case cast char const
 continue def default do else enum f32 f64 false for
 func global i8 i16 i32 i64 i128 if
-import isize let return sizeof struct switch true
+import isize let null return sizeof struct switch true
 u8 u16 u32 u64 u128 usize void while
 --------------------------------------------------------------------------------
 experiments/dblang/parse/Lexer.test:2:1-6: ALIAS 'alias'
@@ -218,11 +218,12 @@ experiments/dblang/parse/Lexer.test:4:33-35: IF 'if'
 experiments/dblang/parse/Lexer.test:5:1-7: IMPORT 'import'
 experiments/dblang/parse/Lexer.test:5:8-13: ISIZE 'isize'
 experiments/dblang/parse/Lexer.test:5:14-17: LET 'let'
-experiments/dblang/parse/Lexer.test:5:18-24: RETURN 'return'
-experiments/dblang/parse/Lexer.test:5:25-31: SIZEOF 'sizeof'
-experiments/dblang/parse/Lexer.test:5:32-38: STRUCT 'struct'
-experiments/dblang/parse/Lexer.test:5:39-45: SWITCH 'switch'
-experiments/dblang/parse/Lexer.test:5:46-50: TRUE 'true'
+experiments/dblang/parse/Lexer.test:5:18-22: NULL 'null'
+experiments/dblang/parse/Lexer.test:5:23-29: RETURN 'return'
+experiments/dblang/parse/Lexer.test:5:30-36: SIZEOF 'sizeof'
+experiments/dblang/parse/Lexer.test:5:37-43: STRUCT 'struct'
+experiments/dblang/parse/Lexer.test:5:44-50: SWITCH 'switch'
+experiments/dblang/parse/Lexer.test:5:51-55: TRUE 'true'
 experiments/dblang/parse/Lexer.test:6:1-3: U8 'u8'
 experiments/dblang/parse/Lexer.test:6:4-7: U16 'u16'
 experiments/dblang/parse/Lexer.test:6:8-11: U32 'u32'

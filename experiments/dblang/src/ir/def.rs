@@ -1,4 +1,4 @@
-use crate::ir::{BlockRef, RegionContext, Value};
+use crate::ir::{BlockRef, Const, RegionContext, Value};
 
 pub use super::Type;
 
@@ -31,8 +31,16 @@ pub struct StructDef {
 }
 
 #[derive(Debug)]
+pub struct EnumAlt {
+    pub name: String, // intern
+    /// Always a `Const::U32`.
+    /// `None` until the explicit value that it depends on has been parsed.
+    pub value: Option<Const>,
+}
+
+#[derive(Debug)]
 pub struct EnumDef {
-    pub alts: Vec<String>,
+    pub alts: Vec<EnumAlt>,
 }
 
 #[derive(Debug)]
@@ -65,7 +73,7 @@ pub struct GlobalDef {
 mod tests {
     use std::assert_matches;
 
-    use crate::ir::{BasicType, Const, ConstOp, InFilePos, Loc, OpKind, Program};
+    use crate::ir::{BasicType, ConstOp, InFilePos, Loc, OpKind, Program};
 
     use super::*;
 

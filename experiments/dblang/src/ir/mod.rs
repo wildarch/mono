@@ -78,6 +78,8 @@ pub enum Const {
     F32(f32),
     F64(f64),
     Bytes(Vec<u8>),
+    /// The null pointer. The op's result type is the pointer type `*T`.
+    Null,
 }
 
 #[derive(Debug)]
@@ -129,6 +131,11 @@ impl Program {
 
     pub fn def(&self, def: DefRef) -> &Def {
         &self.defs[def.offset as usize]
+    }
+
+    /// All definitions, in the order in which they were added.
+    pub fn defs(&self) -> impl Iterator<Item = &Def> {
+        self.defs.iter()
     }
 }
 

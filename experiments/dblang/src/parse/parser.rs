@@ -1,7 +1,7 @@
 use crate::{
     ir::{
-        AliasDef, BasicType, ConstDef, Def, DefKind, DefRef, EnumDef, FuncDef, GlobalDef, Loc,
-        Program, RegionContext, StructDef, StructField, Type,
+        AliasDef, BasicType, Const, ConstDef, Def, DefKind, DefRef, EnumAlt, EnumDef, FuncDef,
+        GlobalDef, Loc, Program, RegionContext, StructDef, StructField, Type,
     },
     parse::{
         ParseError, ParseResult,
@@ -11,7 +11,7 @@ use crate::{
 
 /// Parses a definition at the declaration level.
 ///
-/// This does not parse function bodies or const value expressions, but otherwise parses definitions fully.
+/// This does not parse function bodies, const value expressions or explicit enum values, but otherwise parses definitions fully.
 /// It relies on all types being declared before their first use in the source.
 /// Types referred before use are rejected as 'unknown type'
 ///
@@ -45,12 +45,55 @@ pub fn parse_decl<'a>(program: &mut Program, tokens: &[Token<'a>]) -> ParseResul
             message: format!("duplicate definition of '{}'", def.name),
         });
     }
+    if let Some(message) = find_member_conflict(program, &def) {
+        return Err(ParseError {
+            loc: tokens[1].loc,
+            message,
+        });
+    }
     Ok(program.add_def(def))
+}
+
+/// Checks the member functions that are affected by adding `def` to `program`.
+///
+/// A type and its member functions can be defined in any order, so `def` is
+/// either a member function or the type that earlier member functions belong to.
+/// Returns an error message if a member function is not allowed.
+fn find_member_conflict(program: &Program, def: &Def) -> Option<String> {
+    if let DefKind::Func(_) = def.kind {
+        let (type_name, func_name) = def.name.split_once("::")?;
+        let parent = program.lookup_def(type_name)?;
+        return check_member(program.def(parent), func_name);
+    }
+    program
+        .defs()
+        .filter(|d| matches!(d.kind, DefKind::Func(_)))
+        .filter_map(|d| d.name.split_once("::"))
+        .filter(|(type_name, _)| *type_name == def.name)
+        .find_map(|(_, func_name)| check_member(def, func_name))
+}
+
+/// Returns an error message if `parent` cannot have a member function `func_name`.
+fn check_member(parent: &Def, func_name: &str) -> Option<String> {
+    let name = format!("{}::{func_name}", parent.name);
+    match &parent.kind {
+        DefKind::Struct(s) if s.fields.iter().any(|f| f.name == func_name) => {
+            Some(format!("'{name}' is both a field and a member function"))
+        }
+        DefKind::Enum(e) if e.alts.iter().any(|a| a.name == func_name) => Some(format!(
+            "'{name}' is both an enum alternative and a member function"
+        )),
+        DefKind::Alias(_) => Some(format!(
+            "cannot define member function '{name}', because '{}' is an alias",
+            parent.name
+        )),
+        _ => None,
+    }
 }
 
 /// Parses a definition fully.
 ///
-/// This only handles function definitions or const value expressions.
+/// This only handles function definitions, const value expressions and explicit enum values.
 /// For other kind of definitions, merely calling `parse_decl` is sufficient.
 /// The definition `defref` must have previously been created by `parse_decl`.
 pub fn parse_def<'a>(
@@ -191,23 +234,30 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
     /// EnumDef = "enum" "{" EnumAlt ("," EnumAlt)* ","? "}";
     /// EnumAlt = ident ("=" Expr)?;
     ///
-    /// Explicit values are skipped, they are parsed with the other expressions.
+    /// Explicit values are skipped, they are parsed after all declarations.
+    /// Alternatives from the first explicit value onwards have no value until then.
     fn parse_enum(&mut self) -> ParseResult<DefKind> {
         self.expect(TokenKind::Enum)?;
         self.expect(TokenKind::LBrace)?;
-        let mut alts: Vec<String> = Vec::new();
+        let mut alts: Vec<EnumAlt> = Vec::new();
+        let mut has_explicit = false;
         self.parse_list(TokenKind::RBrace, |p| {
             let name_token = p.expect(TokenKind::Ident)?;
-            if alts.iter().any(|a| a == name_token.body) {
+            if alts.iter().any(|a| a.name == name_token.body) {
                 return Err(p.error_at(
                     name_token,
                     format!("duplicate enum alternative '{}'", name_token.body),
                 ));
             }
-            alts.push(name_token.body.to_string());
             if p.try_eat(TokenKind::Assign).is_some() {
                 p.skip_expr()?;
+                has_explicit = true;
             }
+            let value = (!has_explicit).then(|| Const::U32(alts.len() as u32));
+            alts.push(EnumAlt {
+                name: name_token.body.to_string(),
+                value,
+            });
             Ok(())
         })?;
         if alts.is_empty() {
@@ -226,7 +276,7 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         Ok(DefKind::Alias(AliasDef { aliased }))
     }
 
-    /// FuncDef = "func" "(" FuncParams? ")" ("->" Type)? Block;
+    /// FuncDef = "func" "(" FuncParams? ")" ("->" ReturnType)? Block;
     ///
     /// The body is skipped, it is parsed after all declarations.
     fn parse_func(&mut self) -> ParseResult<DefKind> {
@@ -266,7 +316,7 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
             Ok(())
         })?;
         let return_type = if self.try_eat(TokenKind::Arrow).is_some() {
-            self.parse_type()?
+            self.parse_type_or_void()?
         } else {
             Type::void()
         };
@@ -304,10 +354,19 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         Ok(DefKind::Global(GlobalDef { typ }))
     }
 
-    /// Type = TypePrimitive | TypeDef | TypeArray | TypePointer | TypeFunction;
+    /// ReturnType = Type | "void";
+    ///
+    /// Only for return types and pointees, `void` is not allowed anywhere else.
+    fn parse_type_or_void(&mut self) -> ParseResult<Type> {
+        if self.try_eat(TokenKind::Void).is_some() {
+            return Ok(Type::void());
+        }
+        self.parse_type()
+    }
+
+    /// Type = TypePrimitive | TypeDef | TypeArray | TypePointer;
     fn parse_type(&mut self) -> ParseResult<Type> {
         let primitive = match self.peek_kind() {
-            Some(TokenKind::Void) => Some(BasicType::Void),
             Some(TokenKind::Bool) => Some(BasicType::Bool),
             Some(TokenKind::I8) => Some(BasicType::I8),
             Some(TokenKind::I16) => Some(BasicType::I16),
@@ -333,8 +392,14 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         match self.peek_kind() {
             Some(TokenKind::Ident) => self.parse_def_ref_type(),
             Some(TokenKind::Asterisk) => {
+                // TypePointer = "*" (Type | TypeFunction | "void");
                 self.pos += 1;
-                let mut pointee = self.parse_type()?;
+                let mut pointee = if self.peek_kind() == Some(TokenKind::Func) {
+                    let (inputs, output) = self.parse_func_signature()?;
+                    Type::for_function(inputs, output)
+                } else {
+                    self.parse_type_or_void()?
+                };
                 pointee.pointer_depth += 1;
                 Ok(pointee)
             }
@@ -347,10 +412,14 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
                 self.expect(TokenKind::RSBracket)?;
                 Ok(Type::for_array(length, elem_type))
             }
-            Some(TokenKind::Func) => {
-                let (inputs, output) = self.parse_func_signature()?;
-                Ok(Type::for_function(inputs, output))
-            }
+            Some(TokenKind::Func) => Err(self.error_at(
+                &self.tokens[self.pos],
+                "a function is not a value, use a function pointer '*func(...)'",
+            )),
+            Some(TokenKind::Void) => Err(self.error_at(
+                &self.tokens[self.pos],
+                "'void' can only be a return type or behind a pointer",
+            )),
             _ => Err(self.unexpected("type")),
         }
     }
@@ -547,12 +616,18 @@ mod tests {
 
     #[test]
     fn enum_def() {
-        let (program, defs) =
-            parse_ok(&["def Color = enum { RED, GREEN = (1 + 2) * 3, BLUE = f(1, 2), }"]);
+        let (program, defs) = parse_ok(&[
+            "def Color = enum { RED, GREEN, BLUE = (1 + 2) * 3, PINK, GRAY = f(1, 2), }",
+        ]);
         let DefKind::Enum(e) = &program.def(defs[0]).kind else {
             panic!("expected enum");
         };
-        assert_eq!(e.alts, ["RED", "GREEN", "BLUE"]);
+        let names: Vec<_> = e.alts.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["RED", "GREEN", "BLUE", "PINK", "GRAY"]);
+        assert_matches!(e.alts[0].value, Some(Const::U32(0)));
+        assert_matches!(e.alts[1].value, Some(Const::U32(1)));
+        // Unknown until the explicit values are parsed.
+        assert!(e.alts[2..].iter().all(|a| a.value.is_none()));
     }
 
     #[test]
@@ -572,7 +647,7 @@ mod tests {
     fn func_def() {
         let (program, defs) = parse_ok(&[
             "def Point = struct { x: i32 }",
-            "def Point::len = func(p: *Point, f: func(a: i32) -> bool,) -> i64 {\n  if (x) { return {}; }\n}",
+            "def Point::len = func(p: *Point, f: *func(a: i32) -> bool,) -> i64 {\n  if (x) { return {}; }\n}",
             "def main = func() {}",
         ]);
         let def = program.def(defs[1]);
@@ -582,6 +657,7 @@ mod tests {
         };
         assert_eq!(f.param_types.len(), 2);
         assert_matches!(f.param_types[1].basic_type, BasicType::Function(_));
+        assert_eq!(f.param_types[1].pointer_depth, 1);
         assert_matches!(f.return_type.basic_type, BasicType::I64);
 
         let DefKind::Func(f) = &program.def(defs[2]).kind else {
@@ -589,6 +665,35 @@ mod tests {
         };
         assert!(f.param_types.is_empty());
         assert_matches!(f.return_type.basic_type, BasicType::Void);
+    }
+
+    #[test]
+    fn void_types() {
+        let (program, defs) = parse_ok(&[
+            "def f = func(p: *void, g: *func() -> void) -> void {}",
+            "def G = global: [**void; 2]",
+        ]);
+        let DefKind::Func(f) = &program.def(defs[0]).kind else {
+            panic!("expected func");
+        };
+        assert_matches!(f.param_types[0].basic_type, BasicType::Void);
+        assert_eq!(f.param_types[0].pointer_depth, 1);
+        assert_eq!(f.return_type, Type::void());
+
+        for source in [
+            "def A = global: void",
+            "def A = const: void { 1 }",
+            "def A = struct { x: void }",
+            "def A = global: [void; 4]",
+            "def A = global: *[void; 4]",
+            "def f = func(x: void) {}",
+            "def f = func(g: *func(x: void)) {}",
+        ] {
+            assert_eq!(
+                parse_err(&[source]),
+                "'void' can only be a return type or behind a pointer"
+            );
+        }
     }
 
     #[test]
@@ -627,6 +732,16 @@ mod tests {
             parse_err(&["def f = func() {}", "def A = global: f"]),
             "'f' is not a type"
         );
+        for source in [
+            "def A = global: func()",
+            "def A = global: [func(); 2]",
+            "def f = func() -> func() {}",
+        ] {
+            assert_eq!(
+                parse_err(&[source]),
+                "a function is not a value, use a function pointer '*func(...)'"
+            );
+        }
         assert_eq!(
             parse_err(&["def A = struct {}", "def A = struct {}"]),
             "duplicate definition of 'A'"
@@ -635,6 +750,41 @@ mod tests {
             parse_err(&["def A = struct { x: i32, x: i32 }"]),
             "duplicate field 'x'"
         );
+        for sources in [
+            ["def A = struct { x: i32 }", "def A::x = func() {}"],
+            ["def A::x = func() {}", "def A = struct { x: i32 }"],
+        ] {
+            assert_eq!(
+                parse_err(&sources),
+                "'A::x' is both a field and a member function"
+            );
+        }
+        for sources in [
+            ["def E = enum { A, B }", "def E::B = func() {}"],
+            ["def E::B = func() {}", "def E = enum { A, B }"],
+        ] {
+            assert_eq!(
+                parse_err(&sources),
+                "'E::B' is both an enum alternative and a member function"
+            );
+        }
+        for sources in [
+            [
+                "def A = struct {}",
+                "def P = alias A",
+                "def P::f = func() {}",
+            ],
+            [
+                "def A = struct {}",
+                "def P::f = func() {}",
+                "def P = alias A",
+            ],
+        ] {
+            assert_eq!(
+                parse_err(&sources),
+                "cannot define member function 'P::f', because 'P' is an alias"
+            );
+        }
         assert_eq!(
             parse_err(&["def A = global: i32 x"]),
             "unexpected IDENT after end of definition"

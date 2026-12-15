@@ -55,12 +55,20 @@ StructField = ident ":" Type;
 ```
 
 ### Enum
-A named set of integer constants.
+A distinct type with a named set of constants, represented as a `u32`.
 
 ```
 EnumDef = "enum" "{" EnumAlt ("," EnumAlt)* ","? "}";
 EnumAlt = ident ("=" Expr)?;
 ```
+
+An enum has the size and alignment of `u32`, but it is not an integer type: `MyEnum::CASE` has type `MyEnum`, so `MyEnum::CASE == 5` is an error.
+See [Types and Conversions](#types-and-conversions) for the operations that enums support.
+
+An explicit value must be a constant expression of integer type whose value fits in a `u32`, which is checked after parsing.
+Without an explicit value, the first alternative is 0, and every other alternative is one more than the alternative before it.
+It is an error if that does not fit in a `u32`.
+As in C, multiple alternatives can have the same value.
 
 ### Alias
 Make an existing definition available under a different name.
@@ -73,13 +81,36 @@ AliasDef = "alias" DefRef;
 Functions follow a Rust-like syntax:
 
 ```
-FuncDef = "func" "(" FuncParams? ")" ("->" Type)? Block; 
+FuncDef = "func" "(" FuncParams? ")" ("->" ReturnType)? Block;
 FuncParams = FuncParam ("," FuncParam)* ","?;
 FuncParam = ident ":" Type;
+ReturnType = Type | "void";
 ```
+
+Parameters behave like `let` bindings at the start of the function body, initialized with the arguments of the call.
+They can be assigned to and have their address taken; assigning to a parameter does not affect the caller.
 
 Function defs whose name consists of two parts indicate a member function.
 For example, a function `def MyStruct::my_func = func(..) { ... }` is a member of `MyStruct`, and can be called as `myStructInstance.my_func()`.
+It is an error to define a member function with the same name as a field of the struct, so `x.f` always refers to either a field or a member function.
+Likewise, a member function of an enum cannot have the same name as one of its alternatives, so `MyEnum::f` is never ambiguous.
+
+Member functions must be defined under the name of the type itself, not under an [alias](#alias): given `def P = alias Point`, `def P::f = func(..) { ... }` is an error.
+
+A member function `f` of a type `S` can be called in three ways:
+- `S::f(args)` is a regular call, without an implicit argument.
+- `x.f(args)`, where `x` has type `S`, means `S::f(&x, args)`.
+  As for any use of `&`, `x` must be an [lvalue](#lvalues), so `make_point().f()` is an error.
+- `p->f(args)`, where `p` has type `*S`, means `S::f(p, args)`.
+
+The implicit argument is checked like any other argument, so `x.f()` and `p->f()` require that the first parameter of `f` accepts a `*S`.
+
+```
+def Point::move_x = func(p: *Point, dx: i32) { p->x += dx; }
+
+point.move_x(1);       // Point::move_x(&point, 1)
+(&point)->move_x(1);   // the same
+```
 
 ### Const
 A compile-time constant value.
@@ -99,9 +130,8 @@ The value of a global variable before it is first assigned to is undefined.
 
 ### Type
 ```
-Type = TypePrimitive | TypeDef | TypeArray | TypePointer | TypeFunction;
-TypePrimitive = "void"
-              | "bool" 
+Type = TypePrimitive | TypeDef | TypeArray | TypePointer;
+TypePrimitive = "bool"
               | "i8" 
               | "i16"
               | "i32"
@@ -118,11 +148,22 @@ TypePrimitive = "void"
               | "f64";
 TypeDef = DefRef;
 TypeArray = "[" Type ";" Expr "]";
-TypePointer = "*" Type;
-TypeFunction = "func" "(" FuncParams? ")" ("->" Type)?;
+TypePointer = "*" (Type | TypeFunction | "void");
+TypeFunction = "func" "(" FuncParams? ")" ("->" ReturnType)?;
 ```
 
+A function type can only appear behind a pointer, because functions are not values: `*func(a: i32) -> bool` is a type, `func(a: i32) -> bool` is not.
+
+`void` is not the type of any value, so it can only be a return type or appear behind a pointer.
+For example, `let x: void = e`, `[void; 4]`, `cast<void>(e)` and `sizeof(void)` are errors.
+Omitting the return type of a function is the same as writing `-> void`.
+A call of a function that returns `void` can only be used as a statement.
+
 It is valid for an implementation to reject any array type where the size expression is not an integer literal.
+The same applies to the count `N` in an array literal `[e; N]`.
+
+The type of a function parameter or return value cannot be an array, because [arrays turn into pointers](#arrays) when they are passed or returned.
+Use a pointer, or a struct with an array field.
 
 ### Block
 A block is a collection of statements.
@@ -165,13 +206,22 @@ ForStmt = "for" "(" SimpleStmt? ";" Expr? ";" SimpleStmt? ")" Block;
 ```
 
 Assignment, increment and decrement are statements, not expressions, so they cannot be chained or nested: `a = b = c;` and `a[i++] = 0;` are syntax errors.
-The operand being modified must be an lvalue, which is checked after parsing.
+The operand being modified must be an [lvalue](#lvalues).
+
+A compound assignment `a op= b` means `a = a op b`, except that `a` is evaluated only once.
+The operands are converted as for the binary operator, and the result is implicitly converted back to the type of `a`: if `a` is a `u8`, `a += 1` adds two `i32`s and converts the sum to `u8`.
+It is an error if `a op b` or the conversion is not allowed, so with pointers `p` and `q`, `p += 1` is valid but `p -= q` is not.
+
+The operand of `++` and `--` must have an integer type or a pointer type that supports pointer arithmetic; `bool`, `f32`, `f64` and enums are errors.
+`e++` adds 1 to an integer, or moves a pointer to the next element, like `p + 1`; `e--` does the opposite.
+The type of the operand does not change, and `e` is evaluated only once.
 
 Any expression can be used as a statement, e.g. a function call `foo();`.
 There is no null statement: an empty body is written `{}`.
 
 A `let` declaration introduces a local variable that is in scope until the end of the enclosing block.
 The initializer is required; if the type is omitted, it is the type of the initializer.
+See [Local Names](#local-names) for what happens if the name is already in use.
 
 The bodies of `if`, `else`, `switch`, `while`, `do` and `for` are always blocks, so there is no dangling `else`.
 `else if` is allowed without braces around the nested `if`.
@@ -182,6 +232,52 @@ A `switch` is not a target for `break` or `continue`: inside a case, both act on
 Case expressions must be constant, which is checked after parsing.
 
 A `let` in the first clause of a `for` is scoped to the loop.
+
+### Returning
+In a function with a return type other than `void`, every `return` must have a value, which is converted to the return type (see [Types and Conversions](#types-and-conversions)).
+In a function without a return type, or with return type `void`, a `return` cannot have a value, not even an expression of type `void`.
+Such a function also returns when it reaches the end of its body.
+
+It is an error if a non-`void` function can reach the end of its body.
+This is decided from the structure of the body alone: the body must be a block that *always returns*.
+The statements that always return are:
+- A `return`.
+- A block, or the statements of a `switch` case, that contains a statement that always returns.
+- An `if` with an `else`, where both branches always return.
+- A `switch` with a `default`, where all cases always return.
+  The `default` is required even if the cases cover all alternatives of an enum, because an enum can have other values.
+- An infinite loop without a `break` that acts on it: a `while` or `do` whose condition is the literal `true`, or a `for` without a condition or with the literal `true`.
+
+No other statement always returns, and conditions are not evaluated:
+
+```
+def sign = func(x: i32) -> i32 {
+    if (x < 0) { return -1; }
+    if (x >= 0) { return 1; }
+}                                // error: can reach the end of the body
+```
+
+### Local Names
+A local variable or function parameter can have the same name as an outer local or a top-level definition, which it then *shadows*: the name refers to the innermost local that is in scope.
+A name can also be declared again in the same scope, possibly with a different type.
+This introduces a new variable that shadows the previous one until the end of the block; the previous variable is not modified, and pointers to it remain valid.
+Function parameters are in the same scope as the function body, so a `let` can redeclare them, but two parameters of one function cannot have the same name.
+
+A variable is in scope only after its own declaration, so its initializer can still use the variable that it shadows:
+
+```
+def f = func(x: i32) {
+    let x = x + 1;        // the parameter x, plus 1
+    let x = cast<f64>(x); // a new variable with a different type
+    {
+        let x = true;     // shadows the f64 until the end of this block
+    }
+    g(x);                 // the f64
+}
+```
+
+Only a `DefRef` expression that is a single identifier can refer to a local.
+Types, the name of a struct literal and paths such as `MyEnum::CASE` always refer to definitions, even if a local has the same name.
 
 ## Expression
 Expressions follow the syntax of C (C23 §6.5), with these differences:
@@ -195,7 +291,7 @@ Expr = DefRef
      | Literal
      | "(" Expr ")"
      | DefRef "{" FieldInits? "}"
-     | "[" ArrayElems? "]"
+     | "[" ArrayElems "]"
      | "[" Expr ";" Expr "]"
      | "cast" "<" Type ">" "(" Expr ")"
      | "sizeof" "(" Type ")"
@@ -216,7 +312,7 @@ Expr = DefRef
      | Expr "||" Expr                             [assoc=left, prec=2]
      | Expr "?" Expr ":" Expr                     [assoc=right, prec=1];
 
-Literal = int_lit | float_lit | char_lit | string_lit | "true" | "false";
+Literal = int_lit | float_lit | char_lit | string_lit | "true" | "false" | "null";
 CallArgs = Expr ("," Expr)*;
 
 FieldInits = FieldInit ("," FieldInit)* ","?;
@@ -226,7 +322,7 @@ ArrayElems = Expr ("," Expr)* ","?;
 
 A `DefRef` expression names one of:
 - A local variable or function parameter, e.g. `x`.
-- A function, constant or global in the same file, e.g. `my_func` or `MY_CONST`.
+- A function, constant or global in the same file, e.g. `my_func` or `MY_CONST`, unless a local [shadows](#local-names) it.
 - A definition from an imported file, e.g. `c::my_func`.
 - An enum value, e.g. `MyEnum::MY_ALT`, or `c::MyEnum::MY_ALT` if the enum is defined in an imported file.
 - A member function, e.g. `MyStruct::my_func` or `c::MyStruct::my_func`.
@@ -243,10 +339,72 @@ Unlike C, there is no `_Generic`, and `alignof` uses the C23 spelling.
 
 Compound literals use Rust syntax instead of C's `(T){ ... }`:
 - A struct literal names the struct type followed by its fields: `Point { x: 1, y: 2 }`.
+  Every field must be given exactly once, in the order in which the struct declares them.
+  A missing, repeated, unknown or out-of-order field is an error, so `S {}` is only valid if `S` has no fields.
 - An array literal lists its elements, `[1, 2, 3]`, or repeats one value a constant number of times, `[0; 16]`.
-  The element type is inferred from the elements.
+  See [Arrays](#arrays) for its type.
 
 There is no ambiguity between a struct literal and a block, because the conditions of `if`, `switch`, `while` and `for` are parenthesized.
+
+### Lvalues
+An *lvalue* is an expression that refers to a location in memory.
+The lvalues are:
+- A `DefRef` that names a local variable, function parameter or global.
+- `*p`, where `p` is a pointer to a type other than a function or `void`.
+  Dereferencing a `*void` is an error; cast it to another pointer type first.
+- `e.f`, where `e` is an lvalue, and `p->f`.
+- `e[i]`, where `e` is an array lvalue or a pointer other than `*void`.
+- `(e)`, where `e` is an lvalue.
+
+All other expressions are not lvalues, e.g. literals, constants, enum values and the results of calls and casts.
+
+Only an lvalue can be assigned to, or be the operand of `++` and `--`.
+The operand of unary `&` must be an lvalue or name a function (see [Function Pointers](#function-pointers)), so `&1` and `&(a + b)` are errors.
+If `e` is an lvalue of type `T`, `&e` has type `*T`.
+
+### Arrays
+An array literal `[a, b, c]` has type `[T; 3]`, where `T` is the type of its elements.
+All elements must have the same type: they are not converted to a common type, so `[1, 2.0]` is an error.
+There must be at least one element, so `[]` is a syntax error.
+`[e; N]` has type `[T; N]`, where `T` is the type of `e`.
+
+As in C, an array turns into a pointer when it is used as a value: an expression of type `[T; N]` is converted to a `*T` that points to the first element.
+There are three exceptions, where the array is not converted:
+- The operand of unary `&`: if `a` has type `[T; N]`, `&a` has type `*[T; N]`.
+- The `e` in `e[i]`.
+- An array literal that is used directly (or in parentheses) as the initializer of a `let`, the right-hand side of `=`, the value of a constant, a field initializer of a struct literal, or an element of another array literal.
+
+```
+let a = [1, 2, 3];          // [i32; 3]
+let p = a;                  // *i32, points to a[0]
+let m = [[1, 2], [3, 4]];   // [[i32; 2]; 2]
+let q = [a, a];             // [*i32; 2]
+let b: [i32; 3] = a;        // error: *i32 does not convert to [i32; 3]
+```
+
+An array can therefore only be initialized or assigned as a whole from an array literal, whose type must be exactly that of the target: `let a: [u8; 2] = [1, 2];` is an error, because the elements have type `i32`.
+Assigning a struct copies its array fields.
+
+When an array that is not an lvalue turns into a pointer, the pointer refers to:
+- For a constant, static memory that must not be modified.
+- For any other expression, e.g. the literal in `f([1, 2, 3])`, a temporary that exists until the end of the enclosing block.
+
+### Function Pointers
+A function is not a value, so an expression that names a function can only be called, `f(x)`, or have its address taken with `&`.
+`&f` is a pointer to the function `f`, e.g. of type `*func(a: i32) -> bool`:
+
+```
+let p: *func(a: i32) -> bool = &f;
+let b = p(1);
+```
+
+A function pointer is called directly, `p(x)`.
+It cannot be dereferenced or indexed, and does not support pointer arithmetic.
+
+### Null
+`null` is the null pointer: a pointer that does not point to any object.
+It has type `*void`, so it converts implicitly to any pointer type: `let p: *i32 = null;`.
+Without a type, `let p = null;` declares a `*void`.
 
 ### Types and Conversions
 The type of every expression follows from the types of its operands, as in C (C23 §6.3).
@@ -273,9 +431,16 @@ Operators with other rules:
   The same applies to the conditions of `if`, `while`, `do`, `for` and `?:`.
 - Pointer arithmetic: `p + i`, `i + p` and `p - i`, with `p` a pointer and `i` an integer, have the type of `p`.
   `p - q`, with `p` and `q` of the same pointer type, has type `isize`.
+  None of these are allowed on a `*void`, because `void` has no size; cast it to another pointer type first.
+  For the same reason, a `*void` cannot be indexed.
   Pointers of the same type can be compared.
-- `e[i]` requires `e` to be an array or a pointer and `i` an integer, and has the element (pointee) type.
+  In `p == null` and `p != null` (or with the operands swapped), `null` is first converted to the type of `p`.
+- Enum values can only be compared with `==` and `!=`, and only to a value of the same enum type.
+  An enum is neither arithmetic nor scalar, so it cannot be an operand of any other operator above, or be used as a condition.
+  A `switch` on an enum requires every `case` expression to have that same enum type.
+- `e[i]` requires `e` to be an array or a pointer other than `*void`, and `i` an integer, and has the element (pointee) type.
 - In `c ? a : b`, if `a` and `b` have arithmetic types, both are converted with the usual arithmetic conversions.
+  If one is the literal `null` and the other has a pointer type, `null` is converted to that type.
   Otherwise they must have the same type.
 
 A value is implicitly converted to the type of the target in an assignment, an initializer with a type (`let x: T = e`), a function argument, a `return` value and a field initializer of a struct literal, if:
@@ -283,6 +448,10 @@ A value is implicitly converted to the type of the target in an assignment, an i
 - one is `*void` and the other a pointer type.
 
 Any other conversion requires `cast<T>(e)`.
+
+In particular, enums never convert implicitly, but can be cast to and from integer types: `cast<u32>(MyEnum::CASE)`, `cast<MyEnum>(5)`.
+Such a cast behaves like a cast to or from `u32`.
+Casting to an enum does not check that the value belongs to one of its alternatives.
 
 ## Lexical Structure
 Source files are UTF-8.
@@ -311,9 +480,9 @@ A numeric literal must not be directly followed by a digit, letter or `_`: `123a
 alias    alignof  bool     break    case     cast     const    continue
 def      default  do       else     enum     f32      f64      false
 for      func     global   i8       i16      i32      i64      i128
-if       import   isize    let      return   sizeof   struct   switch
-true     u8       u16      u32      u64      u128     usize    void
-while
+if       import   isize    let      null     return   sizeof   struct
+switch   true     u8       u16      u32      u64      u128     usize
+void     while
 ```
 
 Keywords are reserved: a sequence of characters that matches `ident` and is spelled the same as a keyword is that keyword, not an identifier.
