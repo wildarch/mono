@@ -21,9 +21,9 @@ The `PARAM`, `ALLOCA`, size constant and `STORE` for a parameter cover its decla
 | **`CONST_FLOAT`** | `float_lit` |
 | `CONST_NULL` (result type `*T`) | `null`, with result type `*void` and a `CAST` where it is converted to another pointer type; the null pointer that a `*T` is compared to in truth tests, directly with result type `*T` |
 | **`CONST_STRING`** | `string_lit`: returns the address of static byte data |
-| **`GLOBAL_ADDR`** (def) | a `DefRef` that names a `global`; reads and writes go through `LOAD`/`STORE` |
+| **`GLOBAL_ADDR`** (def; result type `*T`) | a `DefRef` that names a `global`; reads and writes go through `LOAD`/`STORE`. For a global declared as `[T; N]`, the result is the value of the expression: a `*T` to the first element, without a `LOAD`. |
 | `FUNC_ADDR` (def) | `&f`, where `f` names a `func`; the result type is the function pointer type `*func(...)` |
-| **`CONST_REF`** (def), or inline the const's region | a `DefRef` that names a `const` |
+| **`CONST_REF`** (def), or inline the const's region if it contains no array literals | a `DefRef` that names a `const` |
 | **`SIZEOF` / `ALIGNOF`** (type) | only needed if types can still be abstract or unresolved when the IR is built; otherwise fold to `CONST_INT` |
 
 A local `DefRef` or parameter produces no op.
@@ -32,16 +32,19 @@ It refers to the `ALLOCA` result of the variable or parameter.
 ## Memory and Addresses (lvalues)
 | Op | Covers |
 |---|---|
-| `ALLOCA` (size; result type `*T`) | each `let` and each parameter; temporaries for struct and array literals |
-| `LOAD` / `STORE` | reading an lvalue, `=`, the read-modify-write of compound assignment, `++`/`--`, unary `*` in rvalue position. Must also work on aggregate types: structs, and arrays that are initialized or assigned from an array literal. |
-| `FIELD_PTR` (ptr, field index) | `e.f` on an lvalue; `e->f` is `FIELD_PTR(LOAD e)` |
-| **`ELEM_PTR`** (ptr, index) | `e[i]` on an array lvalue or a pointer (`p[i]` ≡ `*(p+i)`); pointer `+`/`-` integer; an array that turns into a pointer |
+| `ALLOCA` (size; result type `*T`) | each `let` and each parameter; the elements of array literals; temporaries for struct literals |
+| `LOAD` / `STORE` | reading an lvalue, `=`, the read-modify-write of compound assignment, `++`/`--`, unary `*` in rvalue position. Must also work on structs, including their array fields. There are no array values to load or store. |
+| `FIELD_PTR` (ptr, field index; result type `*T`) | `e.f` on an lvalue; `e->f` is `FIELD_PTR(LOAD e)`. For a field declared as `[T; N]`, the result is the value of the expression: a `*T` to the first element, without a `LOAD`. |
+| **`ELEM_PTR`** (ptr, index) | `e[i]` (≡ `*(e + i)`) and pointer `+`/`-` integer. `ptr` is the value of a pointer expression `*T`, and the result has the same type. |
 | **`PTR_DIFF`** | `p - q` |
-| **`EXTRACT_FIELD` / `EXTRACT_ELEM`**, or spill to a temporary `ALLOCA` | `.f` or `[i]` on an rvalue aggregate, e.g. `make_point().x` or `[1, 2, 3][i]` |
+| **`EXTRACT_FIELD`**, or spill to a temporary `ALLOCA` | `.f` on an rvalue struct, e.g. `make_point().x`. An array field always needs the spill. |
 
-**An array `a` of type `[T; N]` turns into a pointer with `ELEM_PTR(&a, 0)`**, which has result type `*T`; the array itself is not loaded.
-An array that is not an lvalue needs an address first: an array literal, or an array field of an rvalue struct, is stored in a temporary `ALLOCA`.
-An array constant is placed in static memory instead.
+**No op has an array as its result or operand, and there is no pointer to an array.**
+`[T; N]` only occurs in the declaration of a struct field or global, and an array is always represented by a `*T` to its first element.
+`s.buf[i]` is therefore the address `ELEM_PTR(FIELD_PTR(s, buf), i)`, followed by a `LOAD` or `STORE` if the element is read or written.
+
+An array field of an rvalue struct needs an address, so `make_page().buf` stores the struct in a temporary `ALLOCA` and takes the `FIELD_PTR` of that.
+If the struct is a constant, the `FIELD_PTR` is based on the address of the constant in static memory instead.
 
 Unary `&` on an lvalue produces no op, because the lvalue already is an address.
 `&f` on a function is a `FUNC_ADDR`.
@@ -49,20 +52,29 @@ Unary `&` on an lvalue produces no op, because the lvalue already is an address.
 **`ALLOCA`'s `size` is a `usize` element count, not a byte count.**
 The result type is always a pointer `*T`, and `ALLOCA` reserves enough stack space for `size` elements of its pointee type `T`.
 A `let` of type `T` is an `ALLOCA` with result type `*T` and size 1.
-This includes arrays: `let a: [i32; 4]` has result type `*[i32; 4]` and size 1, not `*i32` and size 4.
+The elements of an array literal are an `ALLOCA` with result type `*T` and the number of elements as its size.
+`let p = [1, 2, 3]` therefore has two `ALLOCA`s: one of type `*i32` and size 3 for the elements, and one of type `**i32` and size 1 for `p`.
 
 **All `ALLOCA`s, including those for temporaries, are placed in the function's entry block**, regardless of where the `let` appears.
 The initializing `STORE` stays at the position of the `let`.
 A parameter is lowered like a `let` at the start of the function: an `ALLOCA`, and a `STORE` of its `PARAM` value in the entry block.
-Each `let` therefore has one stack slot per function call, reused across loop iterations.
-A pointer to a local must not be used after its scope ends.
+Each `let` and each array literal therefore has one stack slot per function call, reused across loop iterations.
+A pointer to a local must not be used after its scope ends, and a pointer to an array literal not after the end of its enclosing block.
 
 ## Aggregate Construction
 | Op | Covers |
 |---|---|
-| **`STRUCT_CREATE`** (n operands), or `ALLOCA` + n× `FIELD_PTR`/`STORE` | `S { x: e1, y: e2 }`; the operands are all fields of the struct, in declaration order |
-| **`ARRAY_CREATE`** (n operands) | `[a, b, c]` |
-| **`ARRAY_SPLAT`** (value, constant count) | `[e; N]` |
+| `ALLOCA`, n× `FIELD_PTR`/`STORE`, then `LOAD` | `S { x: e1, y: e2 }`, for all fields in declaration order |
+| `ALLOCA`, n× `ELEM_PTR`/`STORE` | `[a, b, c]`; the value is the `ALLOCA` result |
+| `ALLOCA`, **`ARRAY_FILL`** (ptr, value, constant count) | `[e; N]`; the value is the `ALLOCA` result. `ARRAY_FILL` stores `value` in `count` consecutive elements starting at `ptr`, and has no result. |
+
+There is no op that creates a struct from its field values, because an array field has no value that could be an operand.
+
+An array literal that initializes an array field has no `ALLOCA` of its own.
+Its elements are converted to the element type of the field, and stored with `ELEM_PTR`/`STORE` or `ARRAY_FILL` through the `FIELD_PTR` of the field.
+
+**All operands of a literal are evaluated before the first `STORE`.**
+The `ALLOCA` is reused when the literal is evaluated again, so in `for (let p = [1, 2]; c; p = [p[1], p[0]])` the elements can still read the memory that the literal is about to overwrite.
 
 ## Arithmetic, Bitwise and Comparison
 Signedness is decided either by the operand type or by separate ops; pick one convention.
@@ -126,10 +138,12 @@ Non-obvious requirements:
 ## Definition Level (not ops)
 - `func`: a region whose entry block starts by reading each parameter with a `PARAM` (parameter index) op and storing it in its `ALLOCA`.
 - `const`: a region that yields one value and is evaluated at compile time.
-- `global`: a type only, with no initializer, matching the spec.
+  An `ALLOCA` for an array literal in this region becomes static memory.
+- `global`: a storage type only (a type or `[T; N]`), with no initializer, matching the spec.
 - `struct`, `enum` and `alias`: type-level, already in `Def.h`.
+  Each struct field has a storage type, like a `global`.
 
-Several places need a **constant evaluator** over this IR (or over the AST): enum `= Expr`, `[T; Expr]`, the count in `[e; N]`, and `case` labels.
+Several places need a **constant evaluator** over this IR (or over the AST): enum `= Expr`, the size in `[T; N]`, the count in `[e; N]`, and `case` labels.
 
 ## Open Questions in syntax.md
 These affect the op set:
@@ -142,12 +156,12 @@ These affect the op set:
    Without fallthrough, each case becomes its own `IF` region, so a `let` is scoped to its case.
 
 ## Changes to the Current `OpKind`
-- Add: `CONTINUE`, `YIELD`, `CALL_INDIRECT`, `ELEM_PTR`, `PTR_DIFF`, `GLOBAL_ADDR`, `CONST_STRING`, `CONST_FLOAT`, `NEG`, `BIT_NOT`, aggregate construction ops.
+- Add: `CONTINUE`, `YIELD`, `CALL_INDIRECT`, `ELEM_PTR`, `PTR_DIFF`, `GLOBAL_ADDR`, `CONST_STRING`, `CONST_FLOAT`, `NEG`, `BIT_NOT`, `ARRAY_FILL`.
 - Change: `IF` gets results, `LOOP` gets cond and step regions and a test-first flag, `AND`/`OR` are explicitly bitwise.
 
 ## Extra Data
 Some ops require data beyond a result type and operands:
 - References to definitions (GLOBAL_ADDR, FUNC_ADDR, CALL)
 - Type (CAST, SIZEOF, ALIGNOF)
-- Indices (FIELD_PTR, EXTRACT_FIELD, ARRAY_SPLAT)
+- Indices and counts (FIELD_PTR, EXTRACT_FIELD, ARRAY_FILL)
 - Flags (CMP)

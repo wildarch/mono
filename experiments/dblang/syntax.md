@@ -51,8 +51,10 @@ A struct is a user-defined type with named fields.
 ```
 StructDef = "struct" "{" StructFields? "}";
 StructFields = StructField ("," StructField)* ","?;
-StructField = ident ":" Type;
+StructField = ident ":" StorageType;
 ```
+
+A field can be an array, see [Storage Type](#storage-type).
 
 ### Enum
 A distinct type with a named set of constants, represented as a `u32`.
@@ -123,14 +125,16 @@ ConstDef = "const" ":" Type "{" Expr "}";
 A global mutable variable.
 
 ```
-GlobalDef = "global" ":" Type;
+GlobalDef = "global" ":" StorageType;
 ```
 
-The value of a global variable before it is first assigned to is undefined.
+A global can be an array, see [Storage Type](#storage-type).
+
+The value of a global variable, or of an element of a global array, is undefined before it is first assigned to.
 
 ### Type
 ```
-Type = TypePrimitive | TypeDef | TypeArray | TypePointer;
+Type = TypePrimitive | TypeDef | TypePointer;
 TypePrimitive = "bool"
               | "i8" 
               | "i16"
@@ -147,7 +151,6 @@ TypePrimitive = "bool"
               | "f32"
               | "f64";
 TypeDef = DefRef;
-TypeArray = "[" Type ";" Expr "]";
 TypePointer = "*" (Type | TypeFunction | "void");
 TypeFunction = "func" "(" FuncParams? ")" ("->" ReturnType)?;
 ```
@@ -155,15 +158,27 @@ TypeFunction = "func" "(" FuncParams? ")" ("->" ReturnType)?;
 A function type can only appear behind a pointer, because functions are not values: `*func(a: i32) -> bool` is a type, `func(a: i32) -> bool` is not.
 
 `void` is not the type of any value, so it can only be a return type or appear behind a pointer.
-For example, `let x: void = e`, `[void; 4]`, `cast<void>(e)` and `sizeof(void)` are errors.
+For example, `let x: void = e`, `cast<void>(e)` and `sizeof(void)` are errors.
 Omitting the return type of a function is the same as writing `-> void`.
 A call of a function that returns `void` can only be used as a statement.
 
-It is valid for an implementation to reject any array type where the size expression is not an integer literal.
-The same applies to the count `N` in an array literal `[e; N]`.
+### Storage Type
+Struct fields and globals can be declared as a fixed-size array:
 
-The type of a function parameter or return value cannot be an array, because [arrays turn into pointers](#arrays) when they are passed or returned.
-Use a pointer, or a struct with an array field.
+```
+StorageType = Type | StorageArray;
+StorageArray = "[" Type ";" Expr "]";
+```
+
+`[T; N]` reserves space for `N` consecutive elements of type `T`.
+It is not a `Type`, so it cannot be the type of a local variable, function parameter, return value or constant, the target of a pointer or cast, or the operand of `sizeof` or `alignof`.
+The elements cannot be arrays either: `[[i32; 4]; 4]` is a syntax error.
+Use `[i32; 16]`, or an array of structs that have an array field.
+See [Arrays](#arrays) for how arrays are used.
+
+The size `N` must be a constant expression of integer type, which is checked after parsing.
+It is valid for an implementation to reject any size that is not an integer literal.
+The same applies to the count `N` in an array literal `[e; N]`.
 
 ### Block
 A block is a collection of statements.
@@ -342,18 +357,18 @@ Compound literals use Rust syntax instead of C's `(T){ ... }`:
   Every field must be given exactly once, in the order in which the struct declares them.
   A missing, repeated, unknown or out-of-order field is an error, so `S {}` is only valid if `S` has no fields.
 - An array literal lists its elements, `[1, 2, 3]`, or repeats one value a constant number of times, `[0; 16]`.
-  See [Arrays](#arrays) for its type.
+  It evaluates to a pointer to the first element, see [Arrays](#arrays).
 
 There is no ambiguity between a struct literal and a block, because the conditions of `if`, `switch`, `while` and `for` are parenthesized.
 
 ### Lvalues
 An *lvalue* is an expression that refers to a location in memory.
 The lvalues are:
-- A `DefRef` that names a local variable, function parameter or global.
+- A `DefRef` that names a local variable, function parameter or global, unless the global is an array.
 - `*p`, where `p` is a pointer to a type other than a function or `void`.
   Dereferencing a `*void` is an error; cast it to another pointer type first.
-- `e.f`, where `e` is an lvalue, and `p->f`.
-- `e[i]`, where `e` is an array lvalue or a pointer other than `*void`.
+- `e.f`, where `e` is an lvalue, and `p->f`, unless the field `f` is an array.
+- `e[i]`, where `e` is a pointer that supports pointer arithmetic. `e` itself does not have to be an lvalue.
 - `(e)`, where `e` is an lvalue.
 
 All other expressions are not lvalues, e.g. literals, constants, enum values and the results of calls and casts.
@@ -363,31 +378,56 @@ The operand of unary `&` must be an lvalue or name a function (see [Function Poi
 If `e` is an lvalue of type `T`, `&e` has type `*T`.
 
 ### Arrays
-An array literal `[a, b, c]` has type `[T; 3]`, where `T` is the type of its elements.
+An array is a fixed number of consecutive elements in memory.
+Arrays only exist as storage: a struct field or global can be [declared as an array](#storage-type), and an array literal creates one, but no expression has an array type.
+Elements are always accessed through a pointer.
+
+**Indexing.** `e[i]` means `*(e + i)`, except that `e` must be the pointer and `i` the integer, so `5[p]` is an error.
+The index is not checked against the number of elements.
+
+**Array fields and globals.** If `g` is a global declared as `[T; N]`, the expression `g` has type `*T` and points to the first element.
+The same applies to `e.f` and `p->f` if `f` is a field declared as `[T; N]`.
+These expressions are not [lvalues](#lvalues), so an array cannot be assigned to as a whole, and `&g` and `&e.f` are errors.
+Assigning, passing or returning a struct copies its array fields.
+
+In `e.f`, `e` does not have to be an lvalue.
+If it is not, the pointer refers to:
+- For a constant, static memory that must not be modified.
+- For any other expression, e.g. the call in `make_page().buf`, a temporary copy of the struct that exists until the end of the enclosing block.
+
+**Array literals.** An array literal `[a, b, c]` stores its elements in a new array and has type `*T`, where `T` is the type of the elements.
+It points to the first element.
 All elements must have the same type: they are not converted to a common type, so `[1, 2.0]` is an error.
 There must be at least one element, so `[]` is a syntax error.
-`[e; N]` has type `[T; N]`, where `T` is the type of `e`.
+`[e; N]` creates an array of `N` elements that all have the value of `e`, which is evaluated only once.
+It has type `*T`, where `T` is the type of `e`.
 
-As in C, an array turns into a pointer when it is used as a value: an expression of type `[T; N]` is converted to a `*T` that points to the first element.
-There are three exceptions, where the array is not converted:
-- The operand of unary `&`: if `a` has type `[T; N]`, `&a` has type `*[T; N]`.
-- The `e` in `e[i]`.
-- An array literal that is used directly (or in parentheses) as the initializer of a `let`, the right-hand side of `=`, the value of a constant, a field initializer of a struct literal, or an element of another array literal.
+The array exists until the end of the enclosing block, so `return [1, 2, 3];` returns a pointer that must not be used.
+If the same literal is evaluated again before that, e.g. in the condition of a loop, it reuses the same memory.
+All elements are evaluated before the first one is stored.
+In the value of a constant, the array is instead placed in static memory that must not be modified.
 
 ```
-let a = [1, 2, 3];          // [i32; 3]
-let p = a;                  // *i32, points to a[0]
-let m = [[1, 2], [3, 4]];   // [[i32; 2]; 2]
-let q = [a, a];             // [*i32; 2]
-let b: [i32; 3] = a;        // error: *i32 does not convert to [i32; 3]
+let p = [1, 2, 3];               // *i32, points to 3 elements
+let buf = [cast<u8>(0); 256];    // *u8, points to 256 elements
+let rows = [[1, 2], [3, 4]];     // **i32, points to 2 pointers to 2 elements each
+p = [4, 5, 6];                   // p points to another array, nothing is copied
 ```
 
-An array can therefore only be initialized or assigned as a whole from an array literal, whose type must be exactly that of the target: `let a: [u8; 2] = [1, 2];` is an error, because the elements have type `i32`.
-Assigning a struct copies its array fields.
+**Initializing an array field.** The initializer of a field declared as `[T; N]` in a struct literal must be an array literal, optionally in parentheses.
+In this position the literal does not create a separate array or have a type of its own: its elements are stored directly in the field.
+It must have exactly `N` elements, and each of them is implicitly converted to `T` (see [Types and Conversions](#types-and-conversions)).
+They do not need to have the same type.
 
-When an array that is not an lvalue turns into a pointer, the pointer refers to:
-- For a constant, static memory that must not be modified.
-- For any other expression, e.g. the literal in `f([1, 2, 3])`, a temporary that exists until the end of the enclosing block.
+```
+def Page = struct { id: u32, buf: [u8; 4096] }
+
+let page = Page { id: 1, buf: [0; 4096] };
+page.buf[5] = 42;
+let b = page.buf;      // *u8, points into page
+let copy = page;       // copies the struct, including all elements of buf
+page.buf = b;          // error: page.buf is not an lvalue
+```
 
 ### Function Pointers
 A function is not a value, so an expression that names a function can only be called, `f(x)`, or have its address taken with `&`.
@@ -438,12 +478,12 @@ Operators with other rules:
 - Enum values can only be compared with `==` and `!=`, and only to a value of the same enum type.
   An enum is neither arithmetic nor scalar, so it cannot be an operand of any other operator above, or be used as a condition.
   A `switch` on an enum requires every `case` expression to have that same enum type.
-- `e[i]` requires `e` to be an array or a pointer other than `*void`, and `i` an integer, and has the element (pointee) type.
+- `e[i]` requires `e` to be a pointer that supports pointer arithmetic and `i` an integer, and has the pointee type.
 - In `c ? a : b`, if `a` and `b` have arithmetic types, both are converted with the usual arithmetic conversions.
   If one is the literal `null` and the other has a pointer type, `null` is converted to that type.
   Otherwise they must have the same type.
 
-A value is implicitly converted to the type of the target in an assignment, an initializer with a type (`let x: T = e`), a function argument, a `return` value and a field initializer of a struct literal, if:
+A value is implicitly converted to the type of the target in an assignment, an initializer with a type (`let x: T = e`), a function argument, a `return` value, a field initializer of a struct literal and an element of an array literal that initializes an array field, if:
 - both types are arithmetic types (converting to `bool` compares to zero), or
 - one is `*void` and the other a pointer type.
 
