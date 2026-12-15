@@ -35,6 +35,11 @@ The result type is always a pointer `*T`, and `ALLOCA` reserves enough stack spa
 A `let` of type `T` is an `ALLOCA` with result type `*T` and size 1.
 This includes arrays: `let a: [i32; 4]` has result type `*[i32; 4]` and size 1, not `*i32` and size 4.
 
+**All `ALLOCA`s, including those for temporaries, are placed in the function's entry block**, regardless of where the `let` appears.
+The initializing `STORE` stays at the position of the `let`.
+Each `let` therefore has one stack slot per function call, reused across loop iterations.
+A pointer to a local must not be used after its scope ends.
+
 ## Aggregate Construction
 | Op | Covers |
 |---|---|

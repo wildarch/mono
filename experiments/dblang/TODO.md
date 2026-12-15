@@ -10,7 +10,7 @@ The IR can't express what ops.md says the language needs
    - A way to write return;, since Return.val is required.
 3. Unclear op meanings.
    - [FIXED] Is Alloca(size) a size in bytes or an element count, and what is its result type?
-   - Should allocations go where the let is, or in the entry block?
+   - [FIXED] Should allocations go where the let is, or in the entry block?
    - Do the blocks of an If continue to the op after it?
    - [FIXED] Do Break/Continue act on the innermost Loop?
    - Which source span does each op's location cover?
