@@ -212,7 +212,7 @@ LetDecl = "let" ident (":" Type)? "=" Expr;
 IfStmt = "if" "(" Expr ")" Block ("else" (IfStmt | Block))?;
 
 SwitchStmt = "switch" "(" Expr ")" "{" SwitchCase* "}";
-SwitchCase = SwitchLabel+ Stmt*;
+SwitchCase = SwitchLabel+ Block;
 SwitchLabel = "case" Expr ":" | "default" ":";
 
 WhileStmt = "while" "(" Expr ")" Block;
@@ -238,13 +238,26 @@ A `let` declaration introduces a local variable that is in scope until the end o
 The initializer is required; if the type is omitted, it is the type of the initializer.
 See [Local Names](#local-names) for what happens if the name is already in use.
 
-The bodies of `if`, `else`, `switch`, `while`, `do` and `for` are always blocks, so there is no dangling `else`.
+The bodies of `if`, `else`, `while`, `do` and `for`, and of each `switch` case, are always blocks, so there is no dangling `else`.
 `else if` is allowed without braces around the nested `if`.
 
 Labels only exist as `case` and `default` labels directly inside a `switch`, and there is no `goto`.
-Unlike C, there is no fallthrough: a case runs only its own statements and then continues after the `switch`, so a `switch` behaves like a chain of `if`/`else if`.
+Each case is one or more labels followed by a block, so a `let` in a case is in scope only until the end of that case.
+Unlike C, there is no fallthrough: a case runs only its own block and then continues after the `switch`, so a `switch` behaves like a chain of `if`/`else if`.
 A `switch` is not a target for `break` or `continue`: inside a case, both act on the enclosing loop.
 Case expressions must be constant, which is checked after parsing.
+
+```
+switch (x) {
+    case 1: case 2: {
+        let y = x * 2;
+        g(y);
+    }
+    default: {
+        g(0);             // y is not in scope here
+    }
+}
+```
 
 A `let` in the first clause of a `for` is scoped to the loop.
 
@@ -257,7 +270,7 @@ It is an error if a non-`void` function can reach the end of its body.
 This is decided from the structure of the body alone: the body must be a block that *always returns*.
 The statements that always return are:
 - A `return`.
-- A block, or the statements of a `switch` case, that contains a statement that always returns.
+- A block that contains a statement that always returns.
 - An `if` with an `else`, where both branches always return.
 - A `switch` with a `default`, where all cases always return.
   The `default` is required even if the cases cover all alternatives of an enum, because an enum can have other values.

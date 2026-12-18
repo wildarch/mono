@@ -131,8 +131,8 @@ Non-obvious requirements:
   It covers the closing `}` of the body.
   A non-`void` function never reaches its end, which is checked when it is parsed, so it needs no such `RETURN`: its entry block can end with e.g. an `IF` whose regions both end in `RETURN`.
 - **`switch` has no fallthrough, so it behaves like a nested `if`.**
-  Each case runs only its own statements and then continues after the `switch`.
-  `switch (x) { case 1: case 2: A default: B }` lowers to `IF (x == 1 || x == 2) { A } else { B }`; a `default` that is not last still becomes the final `else`.
+  Each case runs only its own block and then continues after the `switch`, so each case lowers to its own `IF` region.
+  `switch (x) { case 1: case 2: { A } default: { B } }` lowers to `IF (x == 1 || x == 2) { A } else { B }`; a `default` that is not last still becomes the final `else`.
   `switch` is therefore not a break target: `break` and `continue` inside a case act on the enclosing loop, as they would inside an `if`.
 
 ## Definition Level (not ops)
@@ -152,8 +152,6 @@ These affect the op set:
    Either add float types (and float variants of the arithmetic, `CMP` and `CAST` ops) or drop `float_lit`.
 2. **The type of `string_lit` is undefined.**
    It could be `*char`, `*u8` or `[char; N]`, and the answer decides what `CONST_STRING` returns.
-3. **`let` scoping inside `switch` cases.**
-   Without fallthrough, each case becomes its own `IF` region, so a `let` is scoped to its case.
 
 ## Changes to the Current `OpKind`
 - Add: `CONTINUE`, `YIELD`, `CALL_INDIRECT`, `ELEM_PTR`, `PTR_DIFF`, `GLOBAL_ADDR`, `CONST_STRING`, `CONST_FLOAT`, `NEG`, `BIT_NOT`, `ARRAY_FILL`.

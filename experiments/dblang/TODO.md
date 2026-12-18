@@ -3,11 +3,10 @@ Open issues to resolve before and while implementing `parse_def`.
 Suggestions are proposals, not decisions.
 
 ## Spec: needed for `parse_def`
-1. **Scope of a `switch` case.**
+1. [FIXED: each case is a block, `SwitchCase = SwitchLabel+ Block;`.] **Scope of a `switch` case.**
    A `let` is in scope until the end of the enclosing block, but the statements of a case are not a `Block`, so `syntax.md` makes it visible in later cases.
    `ops.md` says that it is scoped to its case.
    The lifetime of array literals, "until the end of the enclosing block", has the same problem.
-   - Suggestion: the statements of each case form their own block.
 2. **Constant expressions are not defined.**
    `const` values, enum values, `case` labels and array sizes all need them.
    - Which expressions are constant? In particular: calls, `&f`, `&global`, string literals, array literals and references to other constants.
@@ -71,6 +70,6 @@ Suggestions are proposals, not decisions.
 
 ## Docs
 21. **`ops.md` is outdated.**
-    - Its open questions about `float_lit` and `string_lit` are settled, and the one about `switch` is item 1.
+    - Its open questions about `float_lit` and `string_lit` are settled.
     - It refers to `ir/Operation.h`, `Def.h` and `TypeImpl.h`, which are now Rust files.
     - The ops in bold and "Changes to the Current `OpKind`" list ops that exist by now.
