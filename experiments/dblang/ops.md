@@ -138,12 +138,16 @@ Non-obvious requirements:
 ## Definition Level (not ops)
 - `func`: a region whose entry block starts by reading each parameter with a `PARAM` (parameter index) op and storing it in its `ALLOCA`.
 - `const`: a region that yields one value and is evaluated at compile time.
-  An `ALLOCA` for an array literal in this region becomes static memory.
+  An `ALLOCA` for an array literal in this region becomes static memory, and so does the temporary of a struct literal.
+  Apart from the stores that fill these, a constant expression has no memory ops.
 - `global`: a storage type only (a type or `[T; N]`), with no initializer, matching the spec.
 - `struct`, `enum` and `alias`: type-level, already in `Def.h`.
   Each struct field has a storage type, like a `global`.
 
-Several places need a **constant evaluator** over this IR (or over the AST): enum `= Expr`, the size in `[T; N]`, the count in `[e; N]`, and `case` labels.
+Several places need a **constant evaluator** over this IR (or over the AST): `const` values, enum `= Expr`, the size in `[T; N]`, the count in `[e; N]`, and `case` labels.
+It is a small interpreter over the IR ops of a region, which reports an error for any op that [Constant Expressions](syntax.md#constant-expressions) does not allow: `CALL`, a `LOAD` that is not from a literal, or an op that inspects an address.
+Its values are numbers, structs, arrays, and addresses: a base (a string or array literal, a global or a function) plus an offset.
+Without calls there are no loops, so evaluation always ends.
 
 ## Open Questions in syntax.md
 These affect the op set:
