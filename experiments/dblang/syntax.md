@@ -67,7 +67,7 @@ EnumAlt = ident ("=" Expr)?;
 An enum has the size and alignment of `u32`, but it is not an integer type: `MyEnum::CASE` has type `MyEnum`, so `MyEnum::CASE == 5` is an error.
 See [Types and Conversions](#types-and-conversions) for the operations that enums support.
 
-An explicit value must be a [constant expression](#constant-expressions) of integer type whose value fits in a `u32`, which is checked after parsing.
+An explicit value must be a [constant expression](const.md) of integer type whose value fits in a `u32`, which is checked after parsing.
 Without an explicit value, the first alternative is 0, and every other alternative is one more than the alternative before it.
 It is an error if that does not fit in a `u32`.
 As in C, multiple alternatives can have the same value.
@@ -121,7 +121,7 @@ A compile-time constant value.
 ConstDef = "const" ":" Type "{" Expr "}";
 ```
 
-The value must be a [constant expression](#constant-expressions).
+The value must be a [constant expression](const.md), which is checked after parsing.
 It is implicitly converted to the type of the constant, like the initializer of a `let` with a type (see [Types and Conversions](#types-and-conversions)), so `const: u8 { 1 }` is a `u8`.
 
 ### Global
@@ -179,7 +179,7 @@ The elements cannot be arrays either: `[[i32; 4]; 4]` is a syntax error.
 Use `[i32; 16]`, or an array of structs that have an array field.
 See [Arrays](#arrays) for how arrays are used.
 
-The size `N` must be a [constant expression](#constant-expressions) of integer type, which is checked after parsing.
+The size `N` must be a [constant expression](const.md) of integer type, which is checked after parsing.
 It is valid for an implementation to reject any size that is not an integer literal.
 The same applies to the count `N` in an array literal `[e; N]`.
 
@@ -248,7 +248,7 @@ Labels only exist as `case` and `default` labels directly inside a `switch`, and
 Each case is one or more labels followed by a block, so a `let` in a case is in scope only until the end of that case.
 Unlike C, there is no fallthrough: a case runs only its own block and then continues after the `switch`, so a `switch` behaves like a chain of `if`/`else if`.
 A `switch` is not a target for `break` or `continue`: inside a case, both act on the enclosing loop.
-Case expressions must be [constant](#constant-expressions), which is checked after parsing.
+Case expressions must be [constant](const.md), which is checked after parsing.
 
 ```
 switch (x) {
@@ -377,53 +377,6 @@ Compound literals use Rust syntax instead of C's `(T){ ... }`:
 
 There is no ambiguity between a struct literal and a block, because the conditions of `if`, `switch`, `while` and `for` are parenthesized.
 
-### Constant Expressions
-A *constant expression* is an expression that can be evaluated at compile time.
-The value of a constant, an explicit enum value, an array size and a `case` label must be constant expressions.
-Any expression is a constant expression, unless evaluating it would:
-- Call a function.
-- Read a local variable or global.
-  A global can still be named to compute its address, as in `&g`, `&g.f` or an array global `g`.
-- Inspect an address, see below.
-- Read memory that is not the memory of a string or array literal, or read it with a type other than the one it was stored with, e.g. through a pointer that was cast to another pointer type.
-
-The operators and casts follow the same typing rules as elsewhere (see [Types and Conversions](#types-and-conversions)).
-Only the operands that are evaluated must meet these rules, so `c ? a : b`, `a && b` and `a || b` can contain an operand that is not constant if it is never evaluated.
-It is an error if the evaluation divides by zero, shifts by a negative or too large amount, indexes outside an array, or dereferences `null`.
-
-**Addresses.** The value of a constant expression is either known at compile time, or contains *addresses*:
-the address of a string or array literal, a global or a function, plus an offset.
-An address is only known after linking, so it can be stored, but not inspected.
-The operations that are allowed on an address are:
-- Storing it in a field of a struct literal, an element of an array literal, or the value of a constant.
-- Adding or subtracting an integer, `p + i` and `p - i`, as long as the result stays within the same array or string, or one past its end.
-- Taking the address of a field or element of the memory it points to, `&p->f` and `&p[i]`, as long as `i` stays within the array.
-- Reading the memory it points to, `*p`, `p[i]` and `p->f`, if it is the address of a string or array literal.
-  Where a constant expression is required, a literal is placed in static memory that is never modified, so its contents are known at compile time.
-
-Any other operation on an address inspects it and is an error, in particular comparing it, subtracting two addresses, casting it to a type that is not a pointer type, or using it as a condition, as in `!p` or `p ? a : b`.
-`null` is not an address, but it cannot be inspected either: it can only be stored.
-
-Enum values, array sizes and `case` labels must be integers or enum values, so they never contain an address, and their value is always known at compile time.
-A `case` label inside a function cannot use the function's locals, because that would read them.
-
-```
-def Point = struct { x: i32, y: i32 }
-def compare = func(a: i32, b: i32) -> i32 { return a - b; }
-def Table = struct { name: *u8, points: *Point, count: usize, cmp: *func(a: i32, b: i32) -> i32 }
-
-def ORIGIN = const: Point { Point { x: 0, y: 0 } }
-def TABLE = const: Table {
-    Table { name: "corners", points: [ORIGIN, Point { x: 1, y: 1 }], count: 2, cmp: &compare }
-}
-def MASK = const: u8 { cast<u8>(1 << 3) }
-def COUNT = const: usize { TABLE.count }        // 2
-def SECOND_X = const: i32 { TABLE.points[1].x } // reads the array literal: 1
-def LETTER = const: u8 { "abc"[1] }             // 'b'
-def SECOND = const: *Point { TABLE.points + 1 } // an address, stored
-def BAD = const: bool { TABLE.cmp == null }     // error: inspects an address
-```
-
 ### Lvalues
 An *lvalue* is an expression that refers to a location in memory.
 The lvalues are:
@@ -468,7 +421,7 @@ It has type `*T`, where `T` is the type of `e`.
 The array exists until the end of the enclosing block, so `return [1, 2, 3];` returns a pointer that must not be used.
 If the same literal is evaluated again before that, e.g. in the condition of a loop, it reuses the same memory.
 All elements are evaluated before the first one is stored.
-Where a [constant expression](#constant-expressions) is required, e.g. in the value of a constant, the array is instead placed in static memory that must not be modified.
+Where a [constant expression](const.md) is required, e.g. in the value of a constant, the array is instead placed in static memory that must not be modified.
 
 ```
 let p = [1, 2, 3];               // *i32, points to 3 elements
@@ -542,7 +495,7 @@ Operators with other rules:
   An enum is neither arithmetic nor scalar, so it cannot be an operand of any other operator above, or be used as a condition.
   A `switch` on an enum requires every `case` expression to have that same enum type.
 - Structs cannot be compared, not even with `==` and `!=`, and cannot be an operand of any other operator above or be used as a condition.
-- `sizeof(T)` and `alignof(T)` are constant expressions of type `usize`, and give the size and alignment of `T` in bytes.
+- `sizeof(T)` and `alignof(T)` are [constant expressions](const.md) of type `usize`, and give the size and alignment of `T` in bytes.
 - `e[i]` requires `e` to be a pointer that supports pointer arithmetic and `i` an integer, and has the pointee type.
 - In `c ? a : b`, if `a` and `b` have arithmetic types, both are converted with the usual arithmetic conversions.
   If one is the literal `null` and the other has a pointer type, `null` is converted to that type.

@@ -7,7 +7,7 @@ Suggestions are proposals, not decisions.
    A `let` is in scope until the end of the enclosing block, but the statements of a case are not a `Block`, so `syntax.md` makes it visible in later cases.
    `ops.md` says that it is scoped to its case.
    The lifetime of array literals, "until the end of the enclosing block", has the same problem.
-2. [FIXED: any expression that does not call a function, read a local or global, inspect an address, or read memory other than that of a literal.] **Constant expressions are not defined.**
+2. [FIXED: defined in `const.md`, separate from the syntax and checked in a pass after parsing: any expression that does not call a function, read a local or global, inspect an address, or read memory other than that of a literal.] **Constant expressions are not defined.**
    `const` values, enum values, `case` labels and array sizes all need them.
 3. [FIXED: it is converted like the initializer of a `let` with a type.] **Implicit conversion of `const` values.**
    The value of a `const` is not in the list of places where implicit conversion happens, so `const: u8 { 1 }` is an error as written.

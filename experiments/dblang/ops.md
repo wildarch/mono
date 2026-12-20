@@ -145,7 +145,7 @@ Non-obvious requirements:
   Each struct field has a storage type, like a `global`.
 
 Several places need a **constant evaluator** over this IR (or over the AST): `const` values, enum `= Expr`, the size in `[T; N]`, the count in `[e; N]`, and `case` labels.
-It is a small interpreter over the IR ops of a region, which reports an error for any op that [Constant Expressions](syntax.md#constant-expressions) does not allow: `CALL`, a `LOAD` that is not from a literal, or an op that inspects an address.
+It is a small interpreter over the IR ops of a region, which reports an error for any op that [Constant Expressions](const.md) does not allow: `CALL`, a `LOAD` that is not from a literal, or an op that inspects an address.
 Its values are numbers, structs, arrays, and addresses: a base (a string or array literal, a global or a function) plus an offset.
 Without calls there are no loops, so evaluation always ends.
 
