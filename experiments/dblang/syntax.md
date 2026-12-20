@@ -35,6 +35,11 @@ AnyDef = StructDef | EnumDef | AliasDef | FuncDef | ConstDef | GlobalDef;
 ```
 
 Most definitions use a single identifier, the only exception being member functions of struct or enum types.
+A name `S::f` is only allowed for a function, and `S` must be a struct or enum defined in the same file, see [Function](#function).
+`def S::x = const: i32 { 1 }` is an error, and so is `def f::g = func() {}` if `f` is a function, or if there is no definition `f`.
+
+It is an error if two definitions in one file have the same name.
+`S::f` is a different name from `f` and from `S`, so a member function can have the same name as a definition that is not a member.
 
 A reference to a definition is a path of identifiers separated by `::`:
 
@@ -43,7 +48,44 @@ DefRef = ident ("::" ident)*;
 ```
 
 The path can start with the name of an imported file, and can end with an enum value or member function of a type.
-Which definition a path refers to is resolved after parsing.
+
+### Order of Definitions
+The *declaration* of a definition is the part that does not contain expressions:
+- the field types of a struct,
+- the type named by an alias,
+- the parameter and return types of a function,
+- the type of a constant,
+- the type of a global.
+
+A definition that is named in a declaration must be defined earlier in the file.
+The only exception is that the fields of a struct can refer to the struct itself, see [Struct](#struct).
+
+All other names can refer to any definition in the file, before or after the use.
+These are the names in expressions: function bodies, the values of constants, explicit enum values, `case` labels, and the sizes and counts of arrays.
+The name of a member function `S::f` can also come before or after the definition of `S`, but its parameter and return types are a declaration, so they follow the rule above.
+
+This allows all declarations to be read in a single pass, in order, after which the expressions can be read with every definition already known.
+
+```
+def Node = struct { value: i32, next: *Node }       // refers to itself through a pointer
+def List = struct { head: *Node }                   // Node is defined above
+def Buf = struct { data: [u8; SIZE] }               // an array size is an expression: SIZE can come later
+
+def len = func(l: *List) -> usize {
+    return count(l->head);                          // count is defined below
+}
+def count = func(n: *Node) -> usize { ... }
+def SIZE = const: usize { LIMIT * 2 }               // LIMIT is defined below
+def LIMIT = const: usize { 8 }
+
+def Pair = struct { a: *Other }                     // error: Other is not defined yet
+def Other = struct { p: *Pair }
+```
+
+A consequence is that two different structs cannot both have a pointer to the other.
+Use a `*void` field in the first one, and cast it to the right pointer type where it is used.
+
+It is an error if the value of a constant or an explicit enum value depends on itself, directly or through other constants and enum values, as in `def A = const: i32 { B }` and `def B = const: i32 { A + 1 }`.
 
 ### Struct
 A struct is a user-defined type with named fields.
@@ -55,6 +97,9 @@ StructField = ident ":" StorageType;
 ```
 
 A field can be an array, see [Storage Type](#storage-type).
+
+A field can only have a type that is defined before the struct (see [Order of Definitions](#order-of-definitions)), or a pointer to the struct itself.
+A struct cannot contain itself by value, since it would have an infinite size: `def S = struct { s: S }` is an error, but `def S = struct { s: *S }` is valid.
 
 ### Enum
 A distinct type with a named set of constants, represented as a `u32`.
@@ -73,10 +118,32 @@ It is an error if that does not fit in a `u32`.
 As in C, multiple alternatives can have the same value.
 
 ### Alias
-Make an existing definition available under a different name.
+Make an existing type available under a different name.
 
 ```
-AliasDef = "alias" DefRef;
+AliasDef = "alias" Type;
+```
+
+Any [type](#type) can be aliased: a primitive type, a pointer type (including a function pointer), a struct, an enum or another alias.
+As in any `Type`, a `DefRef` must name a type, so an alias of a function, constant, global or enum value is an error: `def g = alias f` is not allowed if `f` is a function.
+The type must be defined before the alias (see [Order of Definitions](#order-of-definitions)), so aliases cannot form a cycle, and `def L = alias *L` is an error; use a struct for a recursive type.
+
+An alias is the same type as the one it names, not a new type, and can be used wherever a type can.
+An alias of a struct or enum can also be used wherever the name of that struct or enum can:
+as the name of a struct literal, and as the first part of a path, so given `def P = alias Point`, `P::f` is the member function `Point::f`, and given `def E = alias MyEnum`, `E::CASE` is `MyEnum::CASE`.
+The only exception is the definition of a member function, see [Function](#function).
+
+```
+def Size = alias u64
+def Callback = alias *func(x: i32) -> bool
+def P = alias Point
+def E = alias MyEnum
+
+let n: Size = 4;                // a u64
+
+let p: P = P { x: 1, y: 2 };    // a Point
+P::move_x(&p, 1);               // Point::move_x
+let e: MyEnum = E::CASE;        // the same type, so no conversion
 ```
 
 ### Function
@@ -234,6 +301,9 @@ The operand of `++` and `--` must have an integer type or a pointer type that su
 `e++` adds 1 to an integer, or moves a pointer to the next element, like `p + 1`; `e--` does the opposite.
 The type of the operand does not change, and `e` is evaluated only once.
 
+`break` and `continue` act on the innermost `while`, `do` or `for` loop whose body contains them, as in C.
+It is an error to use them anywhere else, e.g. directly in a function body or in a `switch` that is not inside a loop.
+
 Any expression can be used as a statement, e.g. a function call `foo();`.
 There is no null statement: an empty body is written `{}`.
 
@@ -249,6 +319,17 @@ Each case is one or more labels followed by a block, so a `let` in a case is in 
 Unlike C, there is no fallthrough: a case runs only its own block and then continues after the `switch`, so a `switch` behaves like a chain of `if`/`else if`.
 A `switch` is not a target for `break` or `continue`: inside a case, both act on the enclosing loop.
 Case expressions must be [constant](const.md), which is checked after parsing.
+
+The expression after `switch` must have an integer type or an enum type, and is evaluated exactly once.
+`bool`, floats, pointers and structs cannot be switched on; use `if` instead.
+It is not promoted: `switch` on a `u8` compares `u8` values.
+- In a `switch` on an integer type, every `case` expression must have an integer type, and its value is converted to the type of the `switch` expression.
+  It is an error if the value cannot be represented in that type, so `case 300:` is an error in a `switch` on a `u8`, and `case -1:` in a `switch` on a `u32`.
+- In a `switch` on an enum, every `case` expression must have that same enum type.
+
+It is an error if two `case` labels in one `switch` have the same value after this conversion, even in the same case, and if a `switch` has more than one `default`.
+Enum alternatives that have the same value count as the same `case` value.
+A `switch` does not need a `default` or a `case` for every value, and when no label matches, no case runs.
 
 ```
 switch (x) {
@@ -481,6 +562,8 @@ The *usual arithmetic conversions* bring both operands of `*`, `/`, `%`, `+`, `-
 `isize` and `usize` have the width of a pointer on the target.
 
 Operators with other rules:
+- The operands of `%`, `&`, `^`, `|`, `~`, `<<` and `>>` must have an integer type or `bool`, which promotion turns into an integer type.
+  A float operand is an error, as in C, even if the other operand is an integer: `1.0 & 2` and `5.0 % 2` are errors.
 - The operands of `<<` and `>>` are promoted separately. The result has the promoted type of the left operand.
 - Comparisons (`<`, `>`, `<=`, `>=`, `==`, `!=`) have type `bool`.
 - The operands of `!`, `&&` and `||` must be scalar (arithmetic or pointer), and are compared to zero. The result has type `bool`.
@@ -493,7 +576,6 @@ Operators with other rules:
   In `p == null` and `p != null` (or with the operands swapped), `null` is first converted to the type of `p`.
 - Enum values can only be compared with `==` and `!=`, and only to a value of the same enum type.
   An enum is neither arithmetic nor scalar, so it cannot be an operand of any other operator above, or be used as a condition.
-  A `switch` on an enum requires every `case` expression to have that same enum type.
 - Structs cannot be compared, not even with `==` and `!=`, and cannot be an operand of any other operator above or be used as a condition.
 - `sizeof(T)` and `alignof(T)` are [constant expressions](const.md) of type `usize`, and give the size and alignment of `T` in bytes.
 - `e[i]` requires `e` to be a pointer that supports pointer arithmetic and `i` an integer, and has the pointee type.
@@ -507,9 +589,27 @@ A value is implicitly converted to the type of the target in an assignment, an i
 
 Any other conversion requires `cast<T>(e)`.
 
-In particular, enums never convert implicitly, but can be cast to and from integer types: `cast<u32>(MyEnum::CASE)`, `cast<MyEnum>(5)`.
-Such a cast behaves like a cast to or from `u32`.
-Casting to an enum does not check that the value belongs to one of its alternatives.
+### Casts
+`cast<T>(e)` converts `e` to `T`, and is allowed only if:
+- `e` already has type `T`, which does nothing,
+- both types are arithmetic types,
+- both types are pointer types, including function pointers and `*void`,
+- one type is a pointer type and the other an integer type, or
+- one type is an enum and the other an integer type.
+
+Every other cast is an error, in particular between a struct and any other type, between two different enums, between an enum and `bool` or a float type, and between a pointer and `bool` or a float type.
+Write `p != null` to get a `bool` from a pointer, and go through an integer type for the others, e.g. `cast<f64>(cast<u32>(MyEnum::CASE))`.
+
+The value of the result:
+- **Between arithmetic types**, the conversion is the same as the implicit conversion between them, and follows C (C23 §6.3.1), except that converting an integer to a narrower integer type, or to one of the same width but other signedness, keeps its lowest bits in two's complement: `cast<u8>(300)` is 44 and `cast<i8>(255)` is -1.
+  Converting to `bool` compares to zero.
+- **Between pointer types**, the address does not change, and `null` stays `null`.
+- **From a pointer to an integer type**, the address is converted to `usize`, and that is converted to the target type like an integer.
+  `null` becomes 0.
+- **From an integer to a pointer type**, the value is converted to `usize` like an integer, and the result is that address.
+  0 becomes `null`.
+- **To or from an enum**, the cast behaves like a cast to or from `u32`: `cast<u32>(MyEnum::CASE)`, `cast<MyEnum>(5)`.
+  Casting to an enum does not check that the value belongs to one of its alternatives.
 
 ## Lexical Structure
 Source files are UTF-8.

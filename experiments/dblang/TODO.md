@@ -11,25 +11,25 @@ Suggestions are proposals, not decisions.
    `const` values, enum values, `case` labels and array sizes all need them.
 3. [FIXED: it is converted like the initializer of a `let` with a type.] **Implicit conversion of `const` values.**
    The value of a `const` is not in the list of places where implicit conversion happens, so `const: u8 { 1 }` is an error as written.
-4. **Allowed explicit casts.**
+4. [FIXED: defined in `syntax.md` under Casts: identity, arithmetic ↔ arithmetic, pointer ↔ pointer, pointer ↔ integer and enum ↔ integer, and nothing else.] **Allowed explicit casts.**
    Only casts between enums and integers are fully specified.
    - What about pointer ↔ integer, enum ↔ `bool`/float, and structs?
    - Suggestion: allow arithmetic ↔ arithmetic, pointer ↔ pointer, pointer ↔ integer and enum ↔ integer, and nothing else.
-5. **Float operands of integer operators.**
+5. [FIXED: the operands of `%`, `&`, `^`, `|`, `~`, `<<` and `>>` must be integers or `bool`; a float is an error.] **Float operands of integer operators.**
    Nothing rules out floats for `%`, `&`, `^`, `|`, `~`, `<<` and `>>`, and the usual arithmetic conversions seem to allow `1.0 & 2`.
    - Suggestion: an error for all of them.
-6. **`switch` rules.**
+6. [FIXED: integers and enums only, without promotion; integer `case` values are converted to the type of the `switch` and must fit; duplicate values and multiple `default`s are errors.] **`switch` rules.**
    - Which types can be switched on? Suggestion: integers and enums.
    - How are the `case` values of an integer `switch` converted?
    - Are duplicate `case` values and multiple `default`s errors? Suggestion: yes, both.
-7. **What an alias can refer to.**
+7. [FIXED: only types (`AliasDef = "alias" Type;`); an alias is the same type, and `P::CASE` and `P::f` work through an alias of a struct or enum.] **What an alias can refer to.**
    `syntax.md` allows any definition, but `parse_alias` and `AliasDef` only support types.
    - Suggestion: only types. Also state that `P::CASE` and `P::f` work through an alias `P`.
-8. **Order of definitions.**
+8. [FIXED: a definition named in a declaration (types of fields, aliases, function signatures, constants and globals) must come earlier in the file, except that a struct can point to itself; names in expressions can be in any order; self-dependent constants and enum values are errors.] **Order of definitions.**
    `syntax.md` does not require a definition to come before its use, but `parse_decl` rejects types that are not declared yet.
    - Suggestion: allow any order, including structs that contain a pointer to themselves.
    - Suggestion: an error for structs that contain themselves by value, and for constants or enum values that depend on themselves.
-9. **Errors that are only implied.**
+9. [FIXED: all three are stated in `syntax.md`. `parse_decl` now rejects `S::name` for non-functions and when `S` is a function, constant or global; a missing `S` and `break`/`continue` outside a loop are left to `parse_def`.] **Errors that are only implied.**
    - `break` or `continue` outside a loop.
    - A `S::name` definition that is not a function, or where `S` is not a struct or enum. The parser currently accepts these.
    - Two definitions with the same name in one file.
@@ -62,7 +62,7 @@ Suggestions are proposals, not decisions.
 16. **Escape sequences** in character and string literals are not decoded, and nothing checks that the value of `\x…` fits in a `u8`.
 17. **`Program` has no `def_mut`**, and `parse_def` needs to take the region out of a definition while it reads `Program`.
 18. **Paths into imported files**, e.g. `c::name`, are not resolved, and imports are not parsed. Depends on item 14.
-19. **Forward and self references to types** are rejected as unknown types. Depends on item 8.
+19. **Self references in structs**, e.g. `next: *Node` inside `Node`, are rejected as unknown types, although item 8 allows them through a pointer.
 20. **Array lengths** must be integer literals. The spec allows this restriction, but constant expressions would be nicer. Depends on item 2.
 
 ## Docs

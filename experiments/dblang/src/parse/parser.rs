@@ -38,6 +38,15 @@ pub fn parse_decl<'a>(program: &mut Program, tokens: &[Token<'a>]) -> ParseResul
             format!("unexpected {} after end of definition", token.kind),
         ));
     }
+    if def.name.contains("::") && !matches!(def.kind, DefKind::Func(_)) {
+        return Err(ParseError {
+            loc: tokens[1].loc,
+            message: format!(
+                "cannot define '{}', because only a function can have a name with '::'",
+                def.name
+            ),
+        });
+    }
 
     if program.lookup_def(&def.name).is_some() {
         return Err(ParseError {
@@ -60,8 +69,7 @@ pub fn parse_decl<'a>(program: &mut Program, tokens: &[Token<'a>]) -> ParseResul
 /// either a member function or the type that earlier member functions belong to.
 /// Returns an error message if a member function is not allowed.
 fn find_member_conflict(program: &Program, def: &Def) -> Option<String> {
-    if let DefKind::Func(_) = def.kind {
-        let (type_name, func_name) = def.name.split_once("::")?;
+    if let Some((type_name, func_name)) = def.name.split_once("::") {
         let parent = program.lookup_def(type_name)?;
         return check_member(program.def(parent), func_name);
     }
@@ -87,7 +95,11 @@ fn check_member(parent: &Def, func_name: &str) -> Option<String> {
             "cannot define member function '{name}', because '{}' is an alias",
             parent.name
         )),
-        _ => None,
+        DefKind::Func(_) | DefKind::Const(_) | DefKind::Global(_) => Some(format!(
+            "cannot define member function '{name}', because '{}' is not a struct or enum",
+            parent.name
+        )),
+        DefKind::Struct(_) | DefKind::Enum(_) => None,
     }
 }
 
@@ -269,10 +281,10 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         Ok(DefKind::Enum(EnumDef { alts }))
     }
 
-    /// AliasDef = "alias" DefRef;
+    /// AliasDef = "alias" Type;
     fn parse_alias(&mut self) -> ParseResult<DefKind> {
         self.expect(TokenKind::Alias)?;
-        let aliased = self.parse_def_ref_type()?;
+        let aliased = self.parse_type()?;
         Ok(DefKind::Alias(AliasDef { aliased }))
     }
 
@@ -664,6 +676,33 @@ mod tests {
     }
 
     #[test]
+    fn alias_of_primitive_and_pointer() {
+        let (program, defs) = parse_ok(&[
+            "def Size = alias u64",
+            "def Point = struct { x: i32 }",
+            "def P = alias *Point",
+            "def PP = alias *P",
+            "def Cb = alias *func(x: i32) -> bool",
+        ]);
+        let aliased = |i: usize| {
+            let DefKind::Alias(a) = &program.def(defs[i]).kind else {
+                panic!("expected alias");
+            };
+            a.aliased.clone()
+        };
+        assert_eq!(aliased(0), Type::basic(BasicType::U64));
+        assert_eq!(
+            aliased(3),
+            Type {
+                basic_type: BasicType::Struct(defs[1]),
+                pointer_depth: 2,
+            }
+        );
+        assert_matches!(aliased(4).basic_type, BasicType::Function(_));
+        assert_eq!(aliased(4).pointer_depth, 1);
+    }
+
+    #[test]
     fn func_def() {
         let (program, defs) = parse_ok(&[
             "def Point = struct { x: i32 }",
@@ -845,6 +884,24 @@ mod tests {
             assert_eq!(
                 parse_err(&sources),
                 "cannot define member function 'P::f', because 'P' is an alias"
+            );
+        }
+        for sources in [
+            ["def f = func() {}", "def f::g = func() {}"],
+            ["def f::g = func() {}", "def f = func() {}"],
+        ] {
+            assert_eq!(
+                parse_err(&sources),
+                "cannot define member function 'f::g', because 'f' is not a struct or enum"
+            );
+        }
+        assert_eq!(
+            parse_err(&["def C = const: i32 { 1 }", "def C::g = func() {}"]),
+            "cannot define member function 'C::g', because 'C' is not a struct or enum"
+        );
+        for source in ["def A::x = const: i32 { 1 }", "def A::T = struct {}"] {
+            assert!(
+                parse_err(&[source]).ends_with("because only a function can have a name with '::'")
             );
         }
         assert_eq!(

@@ -13,7 +13,7 @@ Any expression is a constant expression, unless evaluating it would:
 - Inspect an address, see below.
 - Read memory that is not the memory of a string or array literal, or read it with a type other than the one it was stored with, e.g. through a pointer that was cast to another pointer type.
 
-The operators and casts follow the same typing rules as elsewhere (see [Types and Conversions](syntax.md#types-and-conversions)).
+The operators and casts follow the same typing rules as elsewhere (see [Types and Conversions](syntax.md#types-and-conversions) and [Casts](syntax.md#casts)).
 Only the operands that are evaluated must meet these rules, so `c ? a : b`, `a && b` and `a || b` can contain an operand that is not constant if it is never evaluated.
 It is an error if the evaluation divides by zero, shifts by a negative or too large amount, indexes outside an array, or dereferences `null`.
 
