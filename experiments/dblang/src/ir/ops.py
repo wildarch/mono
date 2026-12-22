@@ -191,8 +191,7 @@ def write_gen(out):
 
 
 if __name__ == "__main__":
-    out_path = Path(__file__).resolve().parent / "ir" / "generated.rs"
-    out_path.parent.mkdir(exist_ok=True)
+    out_path = Path(__file__).resolve().parent / "generated.rs"
     with open(out_path, "w") as out:
         write_gen(out)
     subprocess.run(["rustfmt", "--edition", "2024", str(out_path)], check=True)

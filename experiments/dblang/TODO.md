@@ -5,7 +5,7 @@ Suggestions are proposals, not decisions.
 ## Spec: needed for `parse_def`
 1. [FIXED: each case is a block, `SwitchCase = SwitchLabel+ Block;`.] **Scope of a `switch` case.**
    A `let` is in scope until the end of the enclosing block, but the statements of a case are not a `Block`, so `syntax.md` makes it visible in later cases.
-   `ops.md` says that it is scoped to its case.
+   `src/ir/ops.md` says that it is scoped to its case.
    The lifetime of array literals, "until the end of the enclosing block", has the same problem.
 2. [FIXED: defined in `const.md`, separate from the syntax and checked in a pass after parsing: any expression that does not call a function, read a local or global, inspect an address, or read memory other than that of a literal.] **Constant expressions are not defined.**
    `const` values, enum values, `case` labels and array sizes all need them.
@@ -66,7 +66,7 @@ Suggestions are proposals, not decisions.
 20. [DEFERRED: array lengths stay integer literals for now, which `syntax.md` allows.] **Array lengths** must be integer literals. The spec allows this restriction, but constant expressions would be nicer. Depends on item 2.
 
 ## Docs
-21. [FIXED: `ops.md` now describes the ops in `src/ops.py`, under the same names.] **`ops.md` is outdated.**
+21. [FIXED: `src/ir/ops.md` now describes the ops in `src/ir/ops.py`, under the same names.] **`src/ir/ops.md` is outdated.**
     - Its open questions about `float_lit` and `string_lit` are settled.
     - It refers to `ir/Operation.h`, `Def.h` and `TypeImpl.h`, which are now Rust files.
     - The ops in bold and "Changes to the Current `OpKind`" list ops that exist by now.
