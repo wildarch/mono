@@ -282,6 +282,7 @@ mod tests {
             BasicType::Usize,
             BasicType::F32,
             BasicType::F64,
+            BasicType::Void,
             BasicType::Named(strings.get_or_intern("b")),
             BasicType::Function(function),
         ];

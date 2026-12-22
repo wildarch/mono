@@ -22,7 +22,6 @@ pub enum StorageType {
     },
 }
 
-// TODO: add `void`, for `*void` and the return type of a function.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BasicType {
     Bool,
@@ -40,6 +39,8 @@ pub enum BasicType {
     Usize,
     F32,
     F64,
+    /// Only valid behind a pointer. A function that returns nothing has no return type instead.
+    Void,
     // TODO: support paths, e.g. `c::Point` for a type from an imported file.
     Named(IStr),
     Function(FunctionTypeRef),
@@ -48,6 +49,7 @@ pub enum BasicType {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionTypeInfo {
     pub inputs: Box<[Type]>,
+    /// `None` if the function returns nothing, also if this is written as `-> void`.
     pub output: Option<Type>,
 }
 
@@ -76,8 +78,9 @@ impl Packed for BasicType {
             12 => BasicType::Usize,
             13 => BasicType::F32,
             14 => BasicType::F64,
-            15 => BasicType::Named(IStr::read(&bytes[u8::SIZE..])),
-            16 => BasicType::Function(FunctionTypeRef(index)),
+            15 => BasicType::Void,
+            16 => BasicType::Named(IStr::read(&bytes[u8::SIZE..])),
+            17 => BasicType::Function(FunctionTypeRef(index)),
             t => panic!("invalid type tag {t}"),
         }
     }
@@ -99,12 +102,13 @@ impl Packed for BasicType {
             BasicType::Usize => (12, 0),
             BasicType::F32 => (13, 0),
             BasicType::F64 => (14, 0),
+            BasicType::Void => (15, 0),
             BasicType::Named(name) => {
-                15u8.write(out);
+                16u8.write(out);
                 name.write(out);
                 return;
             }
-            BasicType::Function(f) => (16, f.0),
+            BasicType::Function(f) => (17, f.0),
         };
         tag.write(out);
         index.write(out);

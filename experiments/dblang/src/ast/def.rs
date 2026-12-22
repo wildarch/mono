@@ -54,8 +54,8 @@ pub struct AliasDef {
 pub struct FuncDef {
     // TODO: store the names of the parameters, which the body refers to.
     pub param_types: Vec<Type>,
-    // TODO: cannot represent `void`, see `BasicType`.
-    pub return_type: Type,
+    /// `None` if the function returns nothing, also if this is written as `-> void`.
+    pub return_type: Option<Type>,
     pub region: RegionContext,
     /// A `Block` op.
     pub body: Value,
