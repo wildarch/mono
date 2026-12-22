@@ -151,13 +151,21 @@ impl Program {
 
     /// Adds a definition to the file `def.source_file`.
     pub fn add_def(&mut self, def: Def) -> DefRef {
-        let offset = self.defs.len() as u32;
-        let defref = DefRef { offset };
+        let defref = self.next_def_ref();
         self.source_files[def.source_file.offset as usize]
             .name_to_def
             .insert(def.name.clone(), defref);
         self.defs.push(def);
         defref
+    }
+
+    /// The reference that the next call to `add_def` will return.
+    ///
+    /// This allows a definition to refer to itself before it is added.
+    pub fn next_def_ref(&self) -> DefRef {
+        DefRef {
+            offset: self.defs.len() as u32,
+        }
     }
 
     /// Finds a definition in `file` itself, not in its imports.

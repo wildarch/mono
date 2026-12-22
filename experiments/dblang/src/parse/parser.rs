@@ -85,7 +85,8 @@ pub fn parse_imports(tokens: &[Token]) -> ParseResult<Vec<Import>> {
 ///
 /// This does not parse function bodies, const value expressions or explicit enum values, but otherwise parses definitions fully.
 /// It relies on all types being declared before their first use in the source.
-/// Types referred before use are rejected as 'unknown type'
+/// Types that are used before they are declared are rejected as 'unknown type'.
+/// The only exception is that the fields of a struct can refer to the struct itself, but not contain it by value.
 ///
 /// `tokens` are the tokens of a single definition chunk, starting with `def`.
 /// The parsed definition is stored in `program`, so that following definitions can refer to it.
@@ -100,6 +101,7 @@ pub fn parse_decl<'a>(program: &mut Program, tokens: &[Token<'a>]) -> ParseResul
         source_file,
         tokens,
         pos: 0,
+        self_struct: None,
         end_loc: Loc {
             source_file,
             start: last.loc.end,
@@ -224,6 +226,9 @@ struct Parser<'p, 't, 'a> {
     source_file: SourceFileRef,
     tokens: &'t [Token<'a>],
     pos: usize,
+    /// The name and future reference of the struct that is being parsed.
+    /// It is not in `program` yet, but its fields can refer to it.
+    self_struct: Option<(String, DefRef)>,
     /// Location used for errors at the end of the tokens.
     end_loc: Loc,
 }
@@ -308,7 +313,10 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         self.expect(TokenKind::Assign)?;
 
         let kind = match self.peek_kind() {
-            Some(TokenKind::Struct) => self.parse_struct()?,
+            Some(TokenKind::Struct) => {
+                self.self_struct = Some((name.clone(), self.program.next_def_ref()));
+                self.parse_struct()?
+            }
             Some(TokenKind::Enum) => self.parse_enum()?,
             Some(TokenKind::Alias) => self.parse_alias()?,
             Some(TokenKind::Func) => self.parse_func()?,
@@ -325,9 +333,8 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
 
     /// StructDef = "struct" "{" StructFields? "}";
     ///
-    /// TODO: support self-referencing structs (e.g. `next: *Node` inside `Node`).
-    /// The struct is only added to the program after it is parsed, so its own
-    /// name is rejected as an unknown type.
+    /// Fields can refer to the struct itself, e.g. `next: *Node` inside `Node`,
+    /// but cannot contain it by value.
     fn parse_struct(&mut self) -> ParseResult<DefKind> {
         self.expect(TokenKind::Struct)?;
         self.expect(TokenKind::LBrace)?;
@@ -335,7 +342,9 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         self.parse_list(TokenKind::RBrace, |p| {
             let name_token = p.expect(TokenKind::Ident)?;
             p.expect(TokenKind::Colon)?;
+            let type_pos = p.pos;
             let field_type = p.parse_storage_type()?;
+            p.check_not_self(&field_type, type_pos)?;
             if fields.iter().any(|f| f.name == name_token.body) {
                 return Err(
                     p.error_at(name_token, format!("duplicate field '{}'", name_token.body))
@@ -348,6 +357,19 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
             Ok(())
         })?;
         Ok(DefKind::Struct(StructDef { fields }))
+    }
+
+    /// Returns an error if a field of type `field_type` contains the current struct by value.
+    /// `type_pos` is the position of the first token of the type.
+    fn check_not_self(&self, field_type: &StorageType, type_pos: usize) -> ParseResult<()> {
+        let (StorageType::Value(typ) | StorageType::Array { elem_type: typ, .. }) = field_type;
+        match &self.self_struct {
+            Some((name, self_ref)) if *typ == Type::for_struct(*self_ref) => Err(self.error_at(
+                &self.tokens[type_pos],
+                format!("struct '{name}' cannot contain itself, use a pointer '*{name}'"),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// EnumDef = "enum" "{" EnumAlt ("," EnumAlt)* ","? "}";
@@ -627,9 +649,16 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
 
     /// TypeDef = DefRef;
     ///
-    /// Resolves the definition, which must be a type that is already declared.
+    /// Resolves the definition, which must be a type that is already declared,
+    /// or the struct that is being parsed.
     fn parse_def_ref_type(&mut self) -> ParseResult<Type> {
         let path = self.parse_def_path()?;
+        if let Some((name, self_ref)) = &self.self_struct
+            && path.source_file == self.source_file
+            && path.name == *name
+        {
+            return Ok(Type::for_struct(*self_ref));
+        }
         let Some(def_ref) = self.program.lookup_def(path.source_file, &path.name) else {
             return Err(ParseError {
                 loc: path.loc,
@@ -774,6 +803,66 @@ mod tests {
                 elem_type: Type::basic(BasicType::U8),
                 length: 16,
             }
+        );
+    }
+
+    #[test]
+    fn self_referencing_struct() {
+        let (program, defs) = parse_ok(&[
+            "def Other = struct {}",
+            "def Node = struct { a: *Node, b: **Node, c: [*Node; 2], d: *func(n: *Node) -> *Node, e: *func(n: Node) -> Node }",
+            "def List = struct { head: *Node }",
+        ]);
+        let node = Type::for_struct(defs[1]);
+        let ptr = |depth| Type {
+            pointer_depth: depth,
+            ..node.clone()
+        };
+        let func_ptr = |t: Type| Type {
+            pointer_depth: 1,
+            ..Type::for_function(vec![t.clone()], t)
+        };
+        let field_types = |def| match &program.def(def).kind {
+            DefKind::Struct(s) => s
+                .fields
+                .iter()
+                .map(|f| f.field_type.clone())
+                .collect::<Vec<_>>(),
+            _ => panic!("expected struct"),
+        };
+        assert_eq!(
+            field_types(defs[1]),
+            [
+                StorageType::Value(ptr(1)),
+                StorageType::Value(ptr(2)),
+                StorageType::Array {
+                    elem_type: ptr(1),
+                    length: 2
+                },
+                StorageType::Value(func_ptr(ptr(1))),
+                StorageType::Value(func_ptr(ptr(0))),
+            ]
+        );
+        assert_eq!(field_types(defs[2]), [StorageType::Value(ptr(1))]);
+    }
+
+    #[test]
+    fn invalid_self_references() {
+        for source in [
+            "def S = struct { s: S }",
+            "def S = struct { p: *S, s: [S; 2] }",
+        ] {
+            assert_eq!(
+                parse_err(&[source]),
+                "struct 'S' cannot contain itself, use a pointer '*S'"
+            );
+        }
+        // Only structs can refer to themselves, and only to themselves.
+        assert_eq!(parse_err(&["def L = alias *L"]), "unknown type 'L'");
+        assert_eq!(parse_err(&["def A = struct { b: *B }"]), "unknown type 'B'");
+        assert_eq!(
+            parse_err(&["def S = struct {}", "def S = struct { s: *S }"]),
+            "duplicate definition of 'S'"
         );
     }
 

@@ -6,6 +6,7 @@ pub mod chunker;
 #[cfg(test)]
 mod golden;
 pub mod lexer;
+pub mod literal;
 pub mod loader;
 pub mod parser;
 

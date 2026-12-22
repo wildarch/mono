@@ -148,7 +148,7 @@ pub struct Token<'a> {
     pub loc: Loc,
     pub kind: TokenKind,
     /// The source text of the token. For string and character literals this
-    /// excludes the quotes (escape sequences are not processed).
+    /// excludes the quotes, and escape sequences are not decoded (see `literal`).
     pub body: &'a str,
 }
 

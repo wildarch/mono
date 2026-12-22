@@ -135,8 +135,9 @@ StructField = ident ":" StorageType;
 
 A field can be an array, see [Storage Type](#storage-type).
 
-A field can only have a type that is defined before the struct (see [Order of Definitions](#order-of-definitions)), or a pointer to the struct itself.
-A struct cannot contain itself by value, since it would have an infinite size: `def S = struct { s: S }` is an error, but `def S = struct { s: *S }` is valid.
+A field can only have a type that is defined before the struct (see [Order of Definitions](#order-of-definitions)), or refer to the struct itself through a pointer.
+A struct cannot contain itself by value, since it would have an infinite size: `def S = struct { s: S }` and `def S = struct { s: [S; 2] }` are errors, but `def S = struct { s: *S }` is valid.
+The signature of a function pointer can use the struct in any way, also by value, as in `def S = struct { f: *func(s: S) -> S }`, since the field itself is only a pointer.
 
 ### Enum
 A distinct type with a named set of constants, represented as a `u32`.

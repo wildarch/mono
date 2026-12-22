@@ -59,11 +59,11 @@ Suggestions are proposals, not decisions.
     - [FIXED: added `ConstRef`.] A reference to a `const`: either a new op, or inline its value.
 
 ## Implementation
-16. **Escape sequences** in character and string literals are not decoded, and nothing checks that the value of `\x…` fits in a `u8`.
+16. [FIXED: `decode_char` and `decode_string` in `parse/literal.rs`, to be called by `parse_def`; a value that does not fit is an error.] **Escape sequences** in character and string literals were not decoded, and nothing checked that the value of `\x…` fits in a `u8`.
 17. [FIXED: added; `parse_def` can `std::mem::replace` the region with an empty one and put it back when done.] **`Program` has no `def_mut`**, and `parse_def` needs to take the region out of a definition while it reads `Program`.
 18. [FIXED: `parse/loader.rs` loads the imported files and parses their declarations first; names are scoped per file. Import paths must consist of identifiers, and the project root is `--root` or the working directory, both now in `syntax.md`. Paths in expressions are left to `parse_def`, which can use `parse_def_path`.] **Paths into imported files**, e.g. `c::name`, are not resolved, and imports are not parsed. Depends on item 14.
-19. **Self references in structs**, e.g. `next: *Node` inside `Node`, are rejected as unknown types, although item 8 allows them through a pointer.
-20. **Array lengths** must be integer literals. The spec allows this restriction, but constant expressions would be nicer. Depends on item 2.
+19. [FIXED: the fields of a struct can refer to the struct itself; containing itself by value is an error, but a function pointer can take or return it by value.] **Self references in structs**, e.g. `next: *Node` inside `Node`, were rejected as unknown types, although item 8 allows them through a pointer.
+20. [DEFERRED: array lengths stay integer literals for now, which `syntax.md` allows.] **Array lengths** must be integer literals. The spec allows this restriction, but constant expressions would be nicer. Depends on item 2.
 
 ## Docs
 21. [FIXED: `ops.md` now describes the ops in `src/ops.py`, under the same names.] **`ops.md` is outdated.**
