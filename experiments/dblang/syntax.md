@@ -27,6 +27,39 @@ import "a/b/c"
 def MyAlias = alias c::MyDef
 ```
 
+The last component of the path is the name of the import, `c` in this example.
+Definitions of an imported file can only be referred to through this name: `MyDef` by itself is not defined here.
+
+It is an error if:
+- Two imports have the same name, as in `import "a/c"` and `import "b/c"`.
+- An import has the same name as a definition in the importing file, as in `import "a/c"` and `def c = struct {}`.
+  A member function `S::c` does not conflict, since its name is not `c`.
+- Files import each other, directly or through other files: if `a` imports `b`, then `b` cannot import `a`, nor any file that leads back to `a`.
+  A file cannot import itself either.
+
+Imports are not transitive: the imports of an imported file are not visible.
+If `b` imports `c`, a file that imports `b` cannot use `b::c::T` or `c::T`; it has to import `c` itself.
+The exception is an [alias](#alias) defined in the imported file, which is visible like any other definition, even if it names a type from a file that is not imported here:
+
+```
+// c.dblang
+def T = struct { x: i32 }
+
+// b.dblang
+import "c"
+def U = alias c::T
+def make = func() -> c::T { ... }
+
+// a.dblang
+import "b"
+def f = func() {
+    let t: b::U = b::make();    // b::U is the same type as c::T
+    let u: b::c::T = t;         // error: the imports of b are not visible
+}
+```
+
+Only names are hidden, not types: `let t = b::make();` is also valid in `a.dblang`, and so is `t.x`.
+
 ## Definitions
 A definition starts with the keyword `def`:
 
@@ -58,7 +91,7 @@ The *declaration* of a definition is the part that does not contain expressions:
 - the type of a constant,
 - the type of a global.
 
-A definition that is named in a declaration must be defined earlier in the file.
+A definition that is named in a declaration must be defined earlier in the file, or in an imported file.
 The only exception is that the fields of a struct can refer to the struct itself, see [Struct](#struct).
 
 All other names can refer to any definition in the file, before or after the use.

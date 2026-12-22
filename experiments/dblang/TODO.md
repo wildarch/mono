@@ -46,7 +46,7 @@ Suggestions are proposals, not decisions.
 13. [FIXED: not allowed, the length must be at least 1.] **Zero-length arrays.**
     Are `[T; 0]` and `[e; 0]` allowed? `[]` is not.
     - Suggestion: no, the length must be at least 1.
-14. **Imports.**
+14. [FIXED: defined in `syntax.md` under Source Files: two imports with the same name, an import with the name of a local definition, and import cycles are errors; the imports of an imported file are not visible, but its aliases are, including aliases of types that it imports.] **Imports.**
     - What if two imports end in the same name, or an import has the same name as a local definition?
     - Can files import each other?
     - Are the imports of an imported file visible?
