@@ -66,7 +66,7 @@ Suggestions are proposals, not decisions.
 20. **Array lengths** must be integer literals. The spec allows this restriction, but constant expressions would be nicer. Depends on item 2.
 
 ## Docs
-21. **`ops.md` is outdated.**
+21. [FIXED: `ops.md` now describes the ops in `src/ops.py`, under the same names.] **`ops.md` is outdated.**
     - Its open questions about `float_lit` and `string_lit` are settled.
     - It refers to `ir/Operation.h`, `Def.h` and `TypeImpl.h`, which are now Rust files.
     - The ops in bold and "Changes to the Current `OpKind`" list ops that exist by now.
