@@ -15,7 +15,7 @@ Any expression is a constant expression, unless evaluating it would:
 
 The operators and casts follow the same typing rules as elsewhere (see [Types and Conversions](syntax.md#types-and-conversions) and [Casts](syntax.md#casts)).
 Only the operands that are evaluated must meet these rules, so `c ? a : b`, `a && b` and `a || b` can contain an operand that is not constant if it is never evaluated.
-It is an error if the evaluation divides by zero, shifts by a negative or too large amount, indexes outside an array, or dereferences `null`.
+It is an error if the evaluation has undefined behavior (see [Semantics](semantics.md)): if it overflows a signed integer, divides an integer by zero, shifts by a negative or too large amount, converts a float to an integer type that it does not fit in, indexes outside an array, or dereferences `null`.
 
 **Addresses.** The value of a constant expression is either known at compile time, or contains *addresses*:
 the address of a string or array literal, a global or a function, plus an offset.

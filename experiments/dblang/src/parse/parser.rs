@@ -474,8 +474,12 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         } else {
             (10, digits.as_str())
         };
-        usize::from_str_radix(digits, radix)
-            .map_err(|_| self.error_at(token, "array length is too large"))
+        let length = usize::from_str_radix(digits, radix)
+            .map_err(|_| self.error_at(token, "array length is too large"))?;
+        if length == 0 {
+            return Err(self.error_at(token, "array length must be at least 1"));
+        }
+        Ok(length)
     }
 
     /// TypeDef = DefRef;
@@ -926,6 +930,12 @@ mod tests {
             parse_err(&["def A = global: [i32; N]"]),
             "array length must be an integer literal"
         );
+        for source in [
+            "def A = global: [i32; 0]",
+            "def A = struct { x: [i32; 0x0] }",
+        ] {
+            assert_eq!(parse_err(&[source]), "array length must be at least 1");
+        }
         assert_eq!(
             parse_err(&["def A = 5"]),
             "expected definition kind, found INT"

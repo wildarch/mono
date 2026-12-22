@@ -35,15 +35,15 @@ Suggestions are proposals, not decisions.
    - Two definitions with the same name in one file.
 
 ## Spec: semantics
-10. **Arithmetic.**
+10. [FIXED: defined in `semantics.md`, same as C: unsigned overflow wraps; signed overflow, integer division by zero, invalid shifts and out-of-range float to integer casts are undefined behavior, and an error in a constant expression.] **Arithmetic.**
     What happens on integer overflow, division by zero, shifts by a negative or too large amount, and casts of out-of-range floats to integers?
     - Suggestion: overflow wraps. The others still need a decision.
-11. **Evaluation order** of operands, call arguments and the two sides of an assignment.
+11. [FIXED: defined in `semantics.md`, same as C: unspecified, except for `&&`, `||` and `?:`.] **Evaluation order** of operands, call arguments and the two sides of an assignment.
     - Suggestion: left to right.
-12. **Struct layout.**
+12. [FIXED: defined in `semantics.md`, same as the C ABI of the target; a struct without fields has size 0 and alignment 1, as in GCC and Clang.] **Struct layout.**
     Field order, padding, and the size of a struct without fields. `sizeof` and `alignof` depend on this.
     - Suggestion: same as C.
-13. **Zero-length arrays.**
+13. [FIXED: not allowed, the length must be at least 1.] **Zero-length arrays.**
     Are `[T; 0]` and `[e; 0]` allowed? `[]` is not.
     - Suggestion: no, the length must be at least 1.
 14. **Imports.**

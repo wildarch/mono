@@ -1,5 +1,6 @@
 # DBLang Syntax
 Details the grammar of DBLang.
+What a program does when it runs, and how data is laid out in memory, is defined in [Semantics](semantics.md).
 
 The grammar has two levels:
 - The *lexical grammar* splits source text into tokens.
@@ -247,6 +248,7 @@ Use `[i32; 16]`, or an array of structs that have an array field.
 See [Arrays](#arrays) for how arrays are used.
 
 The size `N` must be a [constant expression](const.md) of integer type, which is checked after parsing.
+Its value must be at least 1: as in C, there are no arrays without elements, so `[T; 0]` is an error.
 It is valid for an implementation to reject any size that is not an integer literal.
 The same applies to the count `N` in an array literal `[e; N]`.
 
@@ -570,6 +572,7 @@ Operators with other rules:
   The same applies to the conditions of `if`, `while`, `do`, `for` and `?:`.
 - Pointer arithmetic: `p + i`, `i + p` and `p - i`, with `p` a pointer and `i` an integer, have the type of `p`.
   `p - q`, with `p` and `q` of the same pointer type, has type `isize`.
+  `p - q` is an error if the pointee type has size 0 (see [Structs](semantics.md#structs)).
   None of these are allowed on a `*void`, because `void` has no size; cast it to another pointer type first.
   For the same reason, a `*void` cannot be indexed.
   Pointers of the same type can be compared.
@@ -577,7 +580,7 @@ Operators with other rules:
 - Enum values can only be compared with `==` and `!=`, and only to a value of the same enum type.
   An enum is neither arithmetic nor scalar, so it cannot be an operand of any other operator above, or be used as a condition.
 - Structs cannot be compared, not even with `==` and `!=`, and cannot be an operand of any other operator above or be used as a condition.
-- `sizeof(T)` and `alignof(T)` are [constant expressions](const.md) of type `usize`, and give the size and alignment of `T` in bytes.
+- `sizeof(T)` and `alignof(T)` are [constant expressions](const.md) of type `usize`, and give the size and alignment of `T` in bytes (see [Data Layout](semantics.md#data-layout)).
 - `e[i]` requires `e` to be a pointer that supports pointer arithmetic and `i` an integer, and has the pointee type.
 - In `c ? a : b`, if `a` and `b` have arithmetic types, both are converted with the usual arithmetic conversions.
   If one is the literal `null` and the other has a pointer type, `null` is converted to that type.
