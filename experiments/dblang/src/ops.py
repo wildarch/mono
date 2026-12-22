@@ -42,8 +42,8 @@ OPS = [
         OpField("flags", "LoopFlags"),
     ], returns=False),
     Op("Return", [
-        OpField("val", "Value"),
-    ], returns=False),
+        OpField("val", "Option<Value>"),
+    ], returns=False),  # val is None for `return;` in a void function
     Op("Continue", [], returns=False),
     Op("Break", [], returns=False),
     Op("Yield", [
@@ -68,6 +68,7 @@ OPS = [
         OpField("base", "Value"),
         OpField("index", "Value"),
     ]),  # base + index, counted in elements; the result has the type of base
+    binop("PtrDiff"),  # lhs - rhs, counted in elements; the result has type isize
     Op("ArrayFill", [
         OpField("target", "Value"),
         OpField("value", "Value"),
@@ -76,6 +77,12 @@ OPS = [
     Op("Alloca", [
         OpField("size", "Value"),
     ]),  # size counts elements of the result type's pointee, not bytes
+    Op("SizeOf", [
+        OpField("typ", "Type"),
+    ]),  # size of typ in bytes; the result has type usize
+    Op("AlignOf", [
+        OpField("typ", "Type"),
+    ]),  # alignment of typ in bytes; the result has type usize
     Op("Cast", [
         OpField("input", "Value"),
     ]),
@@ -89,6 +96,9 @@ OPS = [
     Op("DefAddr", [
         OpField("def", "DefRef"),
     ]),
+    Op("ConstRef", [
+        OpField("def", "DefRef"),
+    ]),  # value of the constant def; the result has the type of def
     Op("Cmp", [
         OpField("lhs", "Value"),
         OpField("cmp", "Comparator"),

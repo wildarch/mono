@@ -15,12 +15,16 @@ pub enum OpKind {
     CallIndirect(CallIndirectOp),
     FieldPtr(FieldPtrOp),
     ElemPtr(ElemPtrOp),
+    PtrDiff(PtrDiffOp),
     ArrayFill(ArrayFillOp),
     Alloca(AllocaOp),
+    SizeOf(SizeOfOp),
+    AlignOf(AlignOfOp),
     Cast(CastOp),
     Load(LoadOp),
     Store(StoreOp),
     DefAddr(DefAddrOp),
+    ConstRef(ConstRefOp),
     Cmp(CmpOp),
     BitNot(BitNotOp),
     Neg(NegOp),
@@ -58,7 +62,7 @@ pub struct LoopOp {
 
 #[derive(Debug)]
 pub struct ReturnOp {
-    pub val: Value,
+    pub val: Option<Value>,
 }
 
 #[derive(Debug)]
@@ -102,6 +106,12 @@ pub struct ElemPtrOp {
 }
 
 #[derive(Debug)]
+pub struct PtrDiffOp {
+    pub lhs: Value,
+    pub rhs: Value,
+}
+
+#[derive(Debug)]
 pub struct ArrayFillOp {
     pub target: Value,
     pub value: Value,
@@ -111,6 +121,16 @@ pub struct ArrayFillOp {
 #[derive(Debug)]
 pub struct AllocaOp {
     pub size: Value,
+}
+
+#[derive(Debug)]
+pub struct SizeOfOp {
+    pub typ: Type,
+}
+
+#[derive(Debug)]
+pub struct AlignOfOp {
+    pub typ: Type,
 }
 
 #[derive(Debug)]
@@ -131,6 +151,11 @@ pub struct StoreOp {
 
 #[derive(Debug)]
 pub struct DefAddrOp {
+    pub def: DefRef,
+}
+
+#[derive(Debug)]
+pub struct ConstRefOp {
     pub def: DefRef,
 }
 
@@ -255,7 +280,7 @@ impl<'a> OpBuilder<'a> {
         );
     }
 
-    pub fn build_return(&mut self, loc: Loc, val: Value) {
+    pub fn build_return(&mut self, loc: Loc, val: Option<Value>) {
         self.insert_op(loc, Type::void(), OpKind::Return(ReturnOp { val }));
     }
 
@@ -323,6 +348,10 @@ impl<'a> OpBuilder<'a> {
         self.insert_op(loc, result_type, OpKind::ElemPtr(ElemPtrOp { base, index }))
     }
 
+    pub fn build_ptr_diff(&mut self, loc: Loc, result_type: Type, lhs: Value, rhs: Value) -> Value {
+        self.insert_op(loc, result_type, OpKind::PtrDiff(PtrDiffOp { lhs, rhs }))
+    }
+
     pub fn build_array_fill(&mut self, loc: Loc, target: Value, value: Value, count: usize) {
         self.insert_op(
             loc,
@@ -339,6 +368,14 @@ impl<'a> OpBuilder<'a> {
         self.insert_op(loc, result_type, OpKind::Alloca(AllocaOp { size }))
     }
 
+    pub fn build_size_of(&mut self, loc: Loc, result_type: Type, typ: Type) -> Value {
+        self.insert_op(loc, result_type, OpKind::SizeOf(SizeOfOp { typ }))
+    }
+
+    pub fn build_align_of(&mut self, loc: Loc, result_type: Type, typ: Type) -> Value {
+        self.insert_op(loc, result_type, OpKind::AlignOf(AlignOfOp { typ }))
+    }
+
     pub fn build_cast(&mut self, loc: Loc, result_type: Type, input: Value) -> Value {
         self.insert_op(loc, result_type, OpKind::Cast(CastOp { input }))
     }
@@ -353,6 +390,10 @@ impl<'a> OpBuilder<'a> {
 
     pub fn build_def_addr(&mut self, loc: Loc, result_type: Type, def: DefRef) -> Value {
         self.insert_op(loc, result_type, OpKind::DefAddr(DefAddrOp { def }))
+    }
+
+    pub fn build_const_ref(&mut self, loc: Loc, result_type: Type, def: DefRef) -> Value {
+        self.insert_op(loc, result_type, OpKind::ConstRef(ConstRefOp { def }))
     }
 
     pub fn build_cmp(

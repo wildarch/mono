@@ -53,10 +53,10 @@ Suggestions are proposals, not decisions.
 
 ## IR
 15. **Missing ops.**
-    - `PtrDiff` for `p - q`.
-    - `return;`: `Return.val` is required, so a `void` function cannot return.
-    - `SizeOf`/`AlignOf`, unless they are folded to a constant, which requires item 12.
-    - A reference to a `const`: either a new op, or inline its value.
+    - [FIXED: added.] `PtrDiff` for `p - q`.
+    - [FIXED: `Return.val` is now optional.] `return;`: `Return.val` is required, so a `void` function cannot return.
+    - [FIXED: added.] `SizeOf`/`AlignOf`, unless they are folded to a constant, which requires item 12.
+    - [FIXED: added `ConstRef`.] A reference to a `const`: either a new op, or inline its value.
 
 ## Implementation
 16. **Escape sequences** in character and string literals are not decoded, and nothing checks that the value of `\x…` fits in a `u8`.
