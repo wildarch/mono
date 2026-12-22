@@ -19,6 +19,9 @@ ImportPath = string_lit;
 ```
 
 Import paths are file system paths with the `.dblang` extension stripped, relative to the project root.
+The project root is a directory that is given to the compiler, by default the current working directory.
+An import path consists of one or more [identifiers](#identifier) separated by a single `/`, so `"/a"`, `"../a"`, `"a//b"`, `"my-lib"` and `"a/struct"` (a keyword) are errors.
+
 Example: to reference `MyDef` defined in source file `a/b/c.dblang`, write:
 
 ```

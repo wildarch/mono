@@ -196,6 +196,13 @@ fn is_identifier_continue(c: u8) -> bool {
     is_identifier_start(c) || is_digit(c)
 }
 
+/// Whether `s` is a valid identifier, and not a keyword.
+pub(super) fn is_identifier(s: &str) -> bool {
+    s.bytes().next().is_some_and(is_identifier_start)
+        && s.bytes().all(is_identifier_continue)
+        && TokenKind::keyword(s).is_none()
+}
+
 /// Prints a character for use in an error message.
 fn describe_char(c: u8) -> String {
     if (0x20..0x7F).contains(&c) {

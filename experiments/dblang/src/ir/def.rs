@@ -1,4 +1,4 @@
-use crate::ir::{BlockRef, Const, RegionContext, Value};
+use crate::ir::{BlockRef, Const, RegionContext, SourceFileRef, Value};
 
 pub use super::{StorageType, Type};
 
@@ -6,6 +6,8 @@ pub use super::{StorageType, Type};
 pub struct Def {
     // TODO: loc
     pub name: String, // TODO: interned string
+    /// The file that contains the definition. Names are only unique within a file.
+    pub source_file: SourceFileRef,
     pub kind: DefKind,
 }
 
@@ -97,6 +99,7 @@ mod tests {
 
         let def_ref = program.add_def(Def {
             name: "ANSWER".to_string(),
+            source_file,
             kind: DefKind::Const(ConstDef {
                 typ: Type::basic(BasicType::I32),
                 region,

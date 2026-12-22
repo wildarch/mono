@@ -85,6 +85,10 @@ pub enum Const {
 #[derive(Debug)]
 pub struct SourceFile {
     filename: String,
+    /// The definitions in this file, by name. Member functions are named `S::f`.
+    name_to_def: HashMap<String, DefRef>,
+    /// The files imported by this file, by the name of the import.
+    imports: HashMap<String, SourceFileRef>,
 }
 
 /// Context for a full program
@@ -92,10 +96,9 @@ pub struct SourceFile {
 pub struct Program {
     source_files: Vec<SourceFile>,
     defs: Vec<Def>,
-    name_to_def: HashMap<String, DefRef>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceFileRef {
     offset: u32,
 }
@@ -105,7 +108,6 @@ impl Program {
         Program {
             source_files: Vec::new(),
             defs: Vec::new(),
-            name_to_def: HashMap::new(),
         }
     }
 
@@ -113,24 +115,68 @@ impl Program {
         let offset = self.source_files.len() as u32;
         self.source_files.push(SourceFile {
             filename: filename.to_string(),
+            name_to_def: HashMap::new(),
+            imports: HashMap::new(),
         });
         SourceFileRef { offset }
     }
 
+    pub fn filename(&self, file: SourceFileRef) -> &str {
+        &self.source_files[file.offset as usize].filename
+    }
+
+    /// Formats the start of `loc` as `file:line:column`, or only the file if the position is unknown.
+    pub fn format_loc(&self, loc: &Loc) -> String {
+        let filename = self.filename(loc.source_file);
+        if loc.start.line == 0 {
+            return filename.to_string();
+        }
+        format!("{filename}:{}:{}", loc.start.line, loc.start.column)
+    }
+
+    /// Makes the definitions of `imported` available in `file` as `name::...`.
+    pub fn add_import(&mut self, file: SourceFileRef, name: &str, imported: SourceFileRef) {
+        self.source_files[file.offset as usize]
+            .imports
+            .insert(name.to_string(), imported);
+    }
+
+    /// The file that is imported by `file` under `name`.
+    pub fn lookup_import(&self, file: SourceFileRef, name: &str) -> Option<SourceFileRef> {
+        self.source_files[file.offset as usize]
+            .imports
+            .get(name)
+            .copied()
+    }
+
+    /// Adds a definition to the file `def.source_file`.
     pub fn add_def(&mut self, def: Def) -> DefRef {
         let offset = self.defs.len() as u32;
         let defref = DefRef { offset };
-        self.name_to_def.insert(def.name.clone(), defref);
+        self.source_files[def.source_file.offset as usize]
+            .name_to_def
+            .insert(def.name.clone(), defref);
         self.defs.push(def);
         defref
     }
 
-    pub fn lookup_def(&self, name: &str) -> Option<DefRef> {
-        self.name_to_def.get(name).copied()
+    /// Finds a definition in `file` itself, not in its imports.
+    pub fn lookup_def(&self, file: SourceFileRef, name: &str) -> Option<DefRef> {
+        self.source_files[file.offset as usize]
+            .name_to_def
+            .get(name)
+            .copied()
     }
 
     pub fn def(&self, def: DefRef) -> &Def {
         &self.defs[def.offset as usize]
+    }
+
+    /// Mutable access to a definition, e.g. to fill in its body after all declarations are parsed.
+    ///
+    /// The name and source file must not be changed, because `lookup_def` would still use the old ones.
+    pub fn def_mut(&mut self, def: DefRef) -> &mut Def {
+        &mut self.defs[def.offset as usize]
     }
 
     /// All definitions, in the order in which they were added.

@@ -1,13 +1,85 @@
 use crate::{
     ir::{
         AliasDef, BasicType, Const, ConstDef, Def, DefKind, DefRef, EnumAlt, EnumDef, FuncDef,
-        GlobalDef, Loc, Program, RegionContext, StorageType, StructDef, StructField, Type,
+        GlobalDef, Loc, Program, RegionContext, SourceFileRef, StorageType, StructDef, StructField,
+        Type,
     },
     parse::{
         ParseError, ParseResult,
-        lexer::{Token, TokenKind},
+        lexer::{Token, TokenKind, is_identifier},
     },
 };
+
+/// An import in the header of a source file.
+#[derive(Clone, Debug)]
+pub struct Import {
+    /// Path of the imported file, relative to the project root and without extension.
+    pub path: String,
+    /// Location of the path.
+    pub loc: Loc,
+}
+
+impl Import {
+    /// The name by which the importing file refers to the imported file.
+    pub fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+}
+
+/// Parses the header of a source file, i.e. everything before the first definition.
+///
+/// Import* where Import = "import" string_lit;
+pub fn parse_imports(tokens: &[Token]) -> ParseResult<Vec<Import>> {
+    let error = |token: &Token, message: String| ParseError {
+        loc: token.loc,
+        message,
+    };
+    let mut imports: Vec<Import> = Vec::new();
+    let mut tokens = tokens.iter();
+    while let Some(keyword) = tokens.next() {
+        if keyword.kind != TokenKind::Import {
+            return Err(error(
+                keyword,
+                format!(
+                    "expected {} or a definition, found {}",
+                    TokenKind::Import,
+                    keyword.kind
+                ),
+            ));
+        }
+        let Some(path) = tokens.next() else {
+            return Err(error(keyword, "expected import path".to_string()));
+        };
+        if path.kind != TokenKind::String {
+            return Err(error(
+                path,
+                format!("expected import path, found {}", path.kind),
+            ));
+        }
+        // This also ensures that there is only one way to write the path of a file.
+        if !path.body.split('/').all(is_identifier) {
+            return Err(error(
+                path,
+                format!(
+                    "invalid import path '{}', it must consist of identifiers separated by '/'",
+                    path.body
+                ),
+            ));
+        }
+        let import = Import {
+            path: path.body.to_string(),
+            loc: path.loc,
+        };
+        if imports.iter().any(|i| i.name() == import.name()) {
+            return Err(error(
+                path,
+                format!("duplicate import with name '{}'", import.name()),
+            ));
+        }
+        imports.push(import);
+    }
+    Ok(imports)
+}
 
 /// Parses a definition at the declaration level.
 ///
@@ -17,16 +89,19 @@ use crate::{
 ///
 /// `tokens` are the tokens of a single definition chunk, starting with `def`.
 /// The parsed definition is stored in `program`, so that following definitions can refer to it.
+/// The imports of the file must already be in `program`, including their declarations.
 pub fn parse_decl<'a>(program: &mut Program, tokens: &[Token<'a>]) -> ParseResult<DefRef> {
     let last = tokens
         .last()
         .expect("a definition chunk has at least one token");
+    let source_file = last.loc.source_file;
     let mut parser = Parser {
         program,
+        source_file,
         tokens,
         pos: 0,
         end_loc: Loc {
-            source_file: last.loc.source_file,
+            source_file,
             start: last.loc.end,
             end: last.loc.end,
         },
@@ -48,7 +123,22 @@ pub fn parse_decl<'a>(program: &mut Program, tokens: &[Token<'a>]) -> ParseResul
         });
     }
 
-    if program.lookup_def(&def.name).is_some() {
+    let first_name = tokens[1].body;
+    if program.lookup_import(source_file, first_name).is_some() {
+        let message = if def.name == first_name {
+            format!("'{first_name}' is already the name of an import")
+        } else {
+            format!(
+                "cannot define member function '{}', because '{first_name}' is an import",
+                def.name
+            )
+        };
+        return Err(ParseError {
+            loc: tokens[1].loc,
+            message,
+        });
+    }
+    if program.lookup_def(source_file, &def.name).is_some() {
         return Err(ParseError {
             loc: tokens[1].loc,
             message: format!("duplicate definition of '{}'", def.name),
@@ -70,12 +160,12 @@ pub fn parse_decl<'a>(program: &mut Program, tokens: &[Token<'a>]) -> ParseResul
 /// Returns an error message if a member function is not allowed.
 fn find_member_conflict(program: &Program, def: &Def) -> Option<String> {
     if let Some((type_name, func_name)) = def.name.split_once("::") {
-        let parent = program.lookup_def(type_name)?;
+        let parent = program.lookup_def(def.source_file, type_name)?;
         return check_member(program.def(parent), func_name);
     }
     program
         .defs()
-        .filter(|d| matches!(d.kind, DefKind::Func(_)))
+        .filter(|d| d.source_file == def.source_file && matches!(d.kind, DefKind::Func(_)))
         .filter_map(|d| d.name.split_once("::"))
         .filter(|(type_name, _)| *type_name == def.name)
         .find_map(|(_, func_name)| check_member(def, func_name))
@@ -116,9 +206,22 @@ pub fn parse_def<'a>(
     unimplemented!()
 }
 
+/// A path that names a definition, with the import (if any) resolved.
+struct DefPath {
+    /// The path as written in the source.
+    text: String,
+    loc: Loc,
+    /// The file that should contain the definition.
+    source_file: SourceFileRef,
+    /// The path without the import.
+    name: String,
+}
+
 /// Recursive descent parser over the tokens of one definition.
 struct Parser<'p, 't, 'a> {
     program: &'p Program,
+    /// The file that contains the tokens.
+    source_file: SourceFileRef,
     tokens: &'t [Token<'a>],
     pos: usize,
     /// Location used for errors at the end of the tokens.
@@ -213,7 +316,11 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
             Some(TokenKind::Global) => self.parse_global()?,
             _ => return Err(self.unexpected("definition kind")),
         };
-        Ok(Def { name, kind })
+        Ok(Def {
+            name,
+            source_file: self.source_file,
+            kind,
+        })
     }
 
     /// StructDef = "struct" "{" StructFields? "}";
@@ -482,31 +589,51 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
         Ok(length)
     }
 
-    /// TypeDef = DefRef;
     /// DefRef = ident ("::" ident)*;
+    ///
+    /// Only determines which file the path refers to, the definition may not exist.
+    fn parse_def_path(&mut self) -> ParseResult<DefPath> {
+        let first = self.expect(TokenKind::Ident)?;
+        let mut last = first;
+        let mut rest: Vec<&'a str> = Vec::new();
+        while self.try_eat(TokenKind::DColon).is_some() {
+            last = self.expect(TokenKind::Ident)?;
+            rest.push(last.body);
+        }
+
+        let mut parts = vec![first.body];
+        parts.extend(&rest);
+        let text = parts.join("::");
+        // An import by itself is not a definition, so it is only resolved in front of a '::'.
+        let import = self
+            .program
+            .lookup_import(self.source_file, first.body)
+            .filter(|_| !rest.is_empty());
+        let (source_file, name) = match import {
+            Some(imported) => (imported, rest.join("::")),
+            None => (self.source_file, text.clone()),
+        };
+        Ok(DefPath {
+            text,
+            loc: Loc {
+                source_file: self.source_file,
+                start: first.loc.start,
+                end: last.loc.end,
+            },
+            source_file,
+            name,
+        })
+    }
+
+    /// TypeDef = DefRef;
     ///
     /// Resolves the definition, which must be a type that is already declared.
     fn parse_def_ref_type(&mut self) -> ParseResult<Type> {
-        let first = self.expect(TokenKind::Ident)?;
-        let mut name = first.body.to_string();
-        let mut last = first;
-        while self.try_eat(TokenKind::DColon).is_some() {
-            last = self.expect(TokenKind::Ident)?;
-            name += "::";
-            name += last.body;
-        }
-        let loc = Loc {
-            source_file: first.loc.source_file,
-            start: first.loc.start,
-            end: last.loc.end,
-        };
-
-        // TODO: resolve paths into imported files (e.g. `c::Foo`). For now the
-        // joined path is looked up as a local name, so these are always unknown.
-        let Some(def_ref) = self.program.lookup_def(&name) else {
+        let path = self.parse_def_path()?;
+        let Some(def_ref) = self.program.lookup_def(path.source_file, &path.name) else {
             return Err(ParseError {
-                loc,
-                message: format!("unknown type '{name}'"),
+                loc: path.loc,
+                message: format!("unknown type '{}'", path.text),
             });
         };
         match &self.program.def(def_ref).kind {
@@ -514,8 +641,8 @@ impl<'p, 't, 'a> Parser<'p, 't, 'a> {
             DefKind::Enum(_) => Ok(Type::for_enum(def_ref)),
             DefKind::Alias(alias) => Ok(alias.aliased.clone()),
             DefKind::Func(_) | DefKind::Const(_) | DefKind::Global(_) => Err(ParseError {
-                loc,
-                message: format!("'{name}' is not a type"),
+                loc: path.loc,
+                message: format!("'{}' is not a type", path.text),
             }),
         }
     }

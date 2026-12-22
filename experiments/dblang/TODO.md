@@ -60,8 +60,8 @@ Suggestions are proposals, not decisions.
 
 ## Implementation
 16. **Escape sequences** in character and string literals are not decoded, and nothing checks that the value of `\x…` fits in a `u8`.
-17. **`Program` has no `def_mut`**, and `parse_def` needs to take the region out of a definition while it reads `Program`.
-18. **Paths into imported files**, e.g. `c::name`, are not resolved, and imports are not parsed. Depends on item 14.
+17. [FIXED: added; `parse_def` can `std::mem::replace` the region with an empty one and put it back when done.] **`Program` has no `def_mut`**, and `parse_def` needs to take the region out of a definition while it reads `Program`.
+18. [FIXED: `parse/loader.rs` loads the imported files and parses their declarations first; names are scoped per file. Import paths must consist of identifiers, and the project root is `--root` or the working directory, both now in `syntax.md`. Paths in expressions are left to `parse_def`, which can use `parse_def_path`.] **Paths into imported files**, e.g. `c::name`, are not resolved, and imports are not parsed. Depends on item 14.
 19. **Self references in structs**, e.g. `next: *Node` inside `Node`, are rejected as unknown types, although item 8 allows them through a pointer.
 20. **Array lengths** must be integer literals. The spec allows this restriction, but constant expressions would be nicer. Depends on item 2.
 

@@ -1,67 +1,64 @@
-//! Parses a single self-contained source file into IR
+//! Parses a source file and its imports into IR
+
+use std::{ffi::OsString, path::PathBuf};
 
 use dblang::{
-    ir::{DefRef, Program},
+    ir::Program,
     parse::{
-        chunker::chunk,
-        lexer::{Token, lex},
-        parser::{parse_decl, parse_def},
+        ParseError,
+        loader::{load_files, parse_decls},
+        parser::parse_def,
     },
 };
 
+const USAGE: &str = "usage: parse_file [--root <project root>] <file>";
+
+struct Args {
+    /// Import paths are relative to this directory. Empty is the working directory.
+    root: PathBuf,
+    file: PathBuf,
+}
+
+fn parse_args(mut args: impl Iterator<Item = OsString>) -> Option<Args> {
+    let mut root = None;
+    let mut file = None;
+    while let Some(arg) = args.next() {
+        let previous = if arg == "--root" {
+            root.replace(PathBuf::from(args.next()?))
+        } else {
+            file.replace(PathBuf::from(arg))
+        };
+        if previous.is_some() {
+            // Given twice.
+            return None;
+        }
+    }
+    Some(Args {
+        root: root.unwrap_or_default(),
+        file: file?,
+    })
+}
+
+fn parse(program: &mut Program, args: &Args) -> Result<(), ParseError> {
+    let files = load_files(program, &args.root, &args.file)?;
+    // Function bodies and other expressions can refer to any definition, so
+    // they are only parsed once all declarations are known.
+    for decl in parse_decls(program, &files)? {
+        parse_def(program, &decl.tokens, decl.defref)?;
+    }
+    Ok(())
+}
+
 fn main() {
-    // Path to the file
-    let path = std::env::args_os().skip(1).next().expect("missing path");
+    let Some(args) = parse_args(std::env::args_os().skip(1)) else {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
+    };
 
     let mut program = Program::new();
-    let path_str = path.to_string_lossy();
-    let source_file = program.add_source_file(&path_str);
-
-    // Read file
-    let content = std::fs::read_to_string(path);
-    if let Err(e) = content {
-        eprintln!("cannot read source file: {}", e);
+    if let Err(e) = parse(&mut program, &args) {
+        eprintln!("{}: {e}", program.format_loc(&e.loc));
         std::process::exit(1);
-    }
-    let content = content.unwrap();
-
-    // Chunk it
-    let mut chunks = Vec::new();
-    chunk(&content, source_file, &mut chunks);
-
-    struct Reparse<'a> {
-        tokens: Vec<Token<'a>>,
-        defref: DefRef,
-    }
-    let mut need_reparse = Vec::new();
-
-    // Lex and parse declarations
-    // The first chunk is the file header (imports), which is not a definition.
-    for chunk in chunks.into_iter().skip(1) {
-        // Lex
-        let mut tokens = Vec::new();
-        if let Err(e) = lex(chunk.text, source_file, chunk.loc.start, &mut tokens) {
-            eprintln!("failed to lex: {}", e);
-            std::process::exit(1);
-        }
-
-        // Parse declarations
-        match parse_decl(&mut program, &tokens) {
-            Ok(defref) => {
-                need_reparse.push(Reparse { tokens, defref });
-            }
-            Err(e) => {
-                eprintln!("failed to parse: {}", e);
-                std::process::exit(1);
-            }
-        }
-    }
-
-    for rep in need_reparse {
-        if let Err(e) = parse_def(&mut program, &rep.tokens, rep.defref) {
-            eprintln!("failed to parse: {}", e);
-            std::process::exit(1);
-        }
     }
 
     println!("program: {:?}", program);

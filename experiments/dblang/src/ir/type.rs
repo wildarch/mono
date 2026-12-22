@@ -123,9 +123,11 @@ mod tests {
     #[test]
     fn structs_compare_by_definition() {
         let mut program = Program::new();
+        let source_file = program.add_source_file("test.db");
         let mut add_struct = |name: &str| {
             program.add_def(Def {
                 name: name.to_string(),
+                source_file,
                 kind: DefKind::Struct(StructDef { fields: Vec::new() }),
             })
         };

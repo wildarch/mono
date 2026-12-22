@@ -6,6 +6,7 @@ pub mod chunker;
 #[cfg(test)]
 mod golden;
 pub mod lexer;
+pub mod loader;
 pub mod parser;
 
 /// Whether `c` is a UTF-8 continuation byte, i.e. not the first byte of a
