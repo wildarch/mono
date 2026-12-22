@@ -1,112 +1,298 @@
+//! Untyped AST. Names are not resolved, and types are not checked.
+//!
+//! Expressions and statements are ops, defined in `ops.py`.
+
+// TODO: represent a source file: its imports (path and loc) and its definitions.
+
 pub mod def;
+mod generated;
 pub mod intern;
 pub mod loc;
+pub mod packed;
 pub mod r#type;
 
+use std::fmt;
+
+pub use generated::*;
 pub use intern::IStr;
-pub use loc::{InFilePos, Loc};
+pub use loc::Loc;
+pub use packed::List;
+use packed::Packed;
 pub use r#type::{StorageType, Type};
 
-// A byte offset into the `data` of a `RegionContext`
+/// Refers to an op by its byte offset into the `data` of a `RegionContext`.
+///
+/// Only meaningful for the region that it was created by.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Value(u32);
 
-// Index into `blocks` of `RegionContext`
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct BlockRef(u32);
+impl Value {
+    /// Represents the absence of a value in packed storage.
+    const NONE: Value = Value(u32::MAX);
+}
 
 /// Context for a code region with expressions and/or statements.
-#[derive(Debug)]
+///
+/// The ops form a tree: operands are child ops, and a `Block` op lists its
+/// statements. Children are always stored before their parent.
+#[derive(Default)]
 pub struct RegionContext {
-    // All ops are packed and stored unaligned in `data`
+    /// All ops, packed and stored unaligned. The layout of an op is:
+    /// - tag: u8, identifies the kind of op
+    /// - loc: Loc
+    /// - the fields of the op, in the order of `ops.py`
+    ///
+    /// Unaligned reads are just as fast as aligned ones on modern x86, see:
+    /// https://lemire.me/blog/2012/05/31/data-alignment-for-speed-myth-or-reality/
     data: Vec<u8>,
-    blocks: Vec<Block>,
 }
 
-#[derive(Debug)]
-pub struct Block {
-    ops: Vec<Value>,
-}
+const LOC_OFFSET: usize = u8::SIZE;
+const HEADER_SIZE: usize = LOC_OFFSET + Loc::SIZE;
 
-// Unaligned reads are just as fast as aligned ones on modern x86, see:
-// https://lemire.me/blog/2012/05/31/data-alignment-for-speed-myth-or-reality/
-
-// Handle to an operation stored in packed (unaligned form).
-// memory layout:
-// - loc: Loc (20 bytes)
-// - kind: OpKind (1 byte)
-#[derive(Debug)]
-pub struct Operation(*const u8);
-
-fn load_field<T>(base: *const u8, offset: isize) -> T {
-    unsafe { std::ptr::read_unaligned(base.byte_offset(offset) as *const T) }
-}
-
-impl Operation {
-    pub fn loc(&self) -> Loc {
-        load_field(self.0, 0)
+impl RegionContext {
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    pub fn kind(&self) -> OpKind {
-        // TODO: codegen
-        let k = load_field::<u8>(self.0, 20);
-        match k {
-            0 => OpKind::Const(ConstOp(self.0)),
-            1 => OpKind::Add(AddOp(self.0)),
-            _ => panic!("invalid kind {}", k),
+    pub fn op(&self, value: Value) -> Operation<'_> {
+        Operation {
+            region: self,
+            offset: value.0,
         }
     }
-}
 
-#[derive(Copy, Clone, Debug)]
-pub enum OpKind {
-    Const(ConstOp),
-    Add(AddOp),
-}
+    /// All ops, in the order in which they were built.
+    pub fn ops(&self) -> impl Iterator<Item = (Value, Operation<'_>)> {
+        let mut offset = 0;
+        std::iter::from_fn(move || {
+            if offset == self.data.len() {
+                return None;
+            }
+            let value = Value(offset as u32);
+            let op = self.op(value);
+            offset += op.packed_size();
+            Some((value, op))
+        })
+    }
 
-#[derive(Copy, Clone, Debug)]
-pub struct ConstOp(*const u8);
-
-#[derive(Copy, Clone, Debug)]
-pub enum Const {
-    Bool(bool),
-    I8(i8),
-    I16(i16),
-    I32(i32),
-    I64(i64),
-    I128(i128),
-    Isize(isize),
-    U8(u8),
-    U16(u16),
-    U32(u32),
-    U64(u64),
-    U128(u128),
-    Usize(usize),
-    F32(f32),
-    F64(f64),
-    Bytes {
-        // The bytes are stored in the next `length` bytes after the enum.
-        length: u32,
-    },
-    /// The null pointer. The op's result type is the pointer type `*T`.
-    Null,
-}
-
-impl ConstOp {
-    pub fn value(&self) -> Const {
-        load_field(self.0, 21)
+    /// Writes the header of a new op. The caller must write its fields.
+    fn start_op(&mut self, tag: u8, loc: Loc) -> Value {
+        let value = u32::try_from(self.data.len())
+            .ok()
+            .map(Value)
+            .filter(|&v| v != Value::NONE)
+            .expect("region is too large");
+        tag.write(&mut self.data);
+        loc.write(&mut self.data);
+        value
     }
 }
 
-#[derive(Copy, Clone, Debug)]
-pub struct AddOp(*const u8);
+impl fmt::Debug for RegionContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_map()
+            .entries(self.ops().map(|(value, op)| (value, op.kind())))
+            .finish()
+    }
+}
 
-impl AddOp {
-    pub fn lhs(&self) -> Value {
-        load_field(self.0, 21)
+/// Handle to an op in packed storage.
+///
+/// Borrows the region, so no ops can be added while a handle exists.
+#[derive(Copy, Clone)]
+pub struct Operation<'a> {
+    region: &'a RegionContext,
+    offset: u32,
+}
+
+impl<'a> Operation<'a> {
+    pub fn loc(&self) -> Loc {
+        self.read(LOC_OFFSET)
     }
 
-    pub fn rhs(&self) -> Value {
-        load_field(self.0, 25)
+    fn tag(&self) -> u8 {
+        self.read(0)
+    }
+
+    fn bytes_at(&self, field_offset: usize) -> &'a [u8] {
+        &self.region.data[self.offset as usize + field_offset..]
+    }
+
+    fn read<T: Packed>(&self, field_offset: usize) -> T {
+        T::read(self.bytes_at(field_offset))
+    }
+
+    fn read_list<T: Packed>(&self, field_offset: usize) -> List<'a, T> {
+        List::read(self.bytes_at(field_offset))
+    }
+}
+
+impl fmt::Debug for Operation<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Operation")
+            .field("loc", &self.loc())
+            .field("kind", &self.kind())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{intern::StringInterner, r#type::BasicType, *};
+
+    fn loc(start: u32) -> Loc {
+        Loc {
+            start,
+            end: start + 1,
+        }
+    }
+
+    fn typ(basic_type: BasicType, pointer_depth: u32) -> Type {
+        Type {
+            basic_type,
+            pointer_depth,
+        }
+    }
+
+    /// Ops of different sizes are found again, with their fields and locs.
+    #[test]
+    fn walk_ops() {
+        let mut strings = StringInterner::new();
+        let (f, x) = (strings.get_or_intern("f"), strings.get_or_intern("x"));
+        let mut r = RegionContext::new();
+
+        // { let x: *x = f(-1, "a"); let x = null; return; }
+        let callee = r.build_name(loc(0), f);
+        let one = r.build_i32_lit(loc(1), 1);
+        let neg = r.build_neg(loc(2), one);
+        let string = r.build_string_lit(loc(3), b"a\0");
+        let call = r.build_call(loc(4), callee, &[neg, string]);
+        let let_typed = r.build_let(loc(5), x, Some(typ(BasicType::Named(x), 1)), call);
+        let null = r.build_null_lit(loc(6));
+        let let_untyped = r.build_let(loc(7), x, None, null);
+        let ret = r.build_return(loc(8), None);
+        let block = r.build_block(loc(9), &[let_typed, let_untyped, ret]);
+
+        let expected = [
+            callee,
+            one,
+            neg,
+            string,
+            call,
+            let_typed,
+            null,
+            let_untyped,
+            ret,
+            block,
+        ];
+        assert_eq!(r.ops().map(|(v, _)| v).collect::<Vec<_>>(), expected);
+        for (i, (_, op)) in r.ops().enumerate() {
+            assert_eq!(op.loc(), loc(i as u32));
+        }
+
+        let OpKind::Block(b) = r.op(block).kind() else {
+            panic!("expected a block");
+        };
+        assert_eq!(
+            b.stmts().iter().collect::<Vec<_>>(),
+            [let_typed, let_untyped, ret]
+        );
+        let OpKind::Let(l) = r.op(let_typed).kind() else {
+            panic!("expected a let");
+        };
+        assert_eq!(l.name(), x);
+        assert_eq!(l.typ(), Some(typ(BasicType::Named(x), 1)));
+        assert_eq!(l.init(), call);
+        let OpKind::Let(l) = r.op(let_untyped).kind() else {
+            panic!("expected a let");
+        };
+        assert_eq!((l.typ(), l.init()), (None, null));
+        let OpKind::Call(c) = r.op(call).kind() else {
+            panic!("expected a call");
+        };
+        assert_eq!(c.callee(), callee);
+        assert_eq!(c.args().len(), 2);
+        assert_eq!((c.args().get(1), c.args().get(2)), (Some(string), None));
+        let OpKind::StringLit(s) = r.op(string).kind() else {
+            panic!("expected a string");
+        };
+        assert_eq!(s.bytes().as_bytes(), b"a\0");
+    }
+
+    #[test]
+    fn packed_sizes() {
+        let mut r = RegionContext::new();
+        let a = r.build_i32_lit(loc(0), i32::MAX);
+        assert_eq!(r.op(a).packed_size(), 13);
+        let add = r.build_add(loc(1), a, a);
+        assert_eq!(r.op(add).packed_size(), 17);
+        assert_eq!(r.data.len(), 30);
+    }
+
+    #[test]
+    fn literals() {
+        let mut r = RegionContext::new();
+        r.build_i64_lit(loc(0), i64::MAX);
+        r.build_u64_lit(loc(0), u64::MAX);
+        r.build_float_lit(loc(0), 1.5);
+        r.build_char_lit(loc(0), 255);
+        r.build_bool_lit(loc(0), true);
+        r.build_string_lit(loc(0), &[]);
+        let kinds: Vec<_> = r.ops().map(|(_, op)| format!("{:?}", op.kind())).collect();
+        assert_eq!(
+            kinds,
+            [
+                "I64Lit(I64LitOp { value: 9223372036854775807 })",
+                "U64Lit(U64LitOp { value: 18446744073709551615 })",
+                "FloatLit(FloatLitOp { value: 1.5 })",
+                "CharLit(CharLitOp { value: 255 })",
+                "BoolLit(BoolLitOp { value: true })",
+                "StringLit(StringLitOp { bytes: [] })",
+            ]
+        );
+    }
+
+    #[test]
+    fn types() {
+        let mut strings = StringInterner::new();
+        let mut functions = r#type::ComplexTypeStorage::new();
+        strings.get_or_intern("a");
+        functions.get_or_intern_func(&r#type::FunctionTypeInfo {
+            inputs: Box::new([]),
+            output: None,
+        });
+        let function = functions.get_or_intern_func(&r#type::FunctionTypeInfo {
+            inputs: Box::new([typ(BasicType::I32, 0)]),
+            output: None,
+        });
+        let basic_types = [
+            BasicType::Bool,
+            BasicType::I8,
+            BasicType::I16,
+            BasicType::I32,
+            BasicType::I64,
+            BasicType::I128,
+            BasicType::Isize,
+            BasicType::U8,
+            BasicType::U16,
+            BasicType::U32,
+            BasicType::U64,
+            BasicType::U128,
+            BasicType::Usize,
+            BasicType::F32,
+            BasicType::F64,
+            BasicType::Named(strings.get_or_intern("b")),
+            BasicType::Function(function),
+        ];
+        for (depth, basic_type) in basic_types.into_iter().enumerate() {
+            let t = typ(basic_type, depth as u32);
+            let mut r = RegionContext::new();
+            let op = r.build_size_of(loc(0), t);
+            let OpKind::SizeOf(s) = r.op(op).kind() else {
+                panic!("expected a sizeof");
+            };
+            assert_eq!(s.typ(), t);
+        }
     }
 }

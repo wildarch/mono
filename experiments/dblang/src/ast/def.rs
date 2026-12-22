@@ -1,8 +1,13 @@
-use crate::ast::{BlockRef, Loc, RegionContext, StorageType, Type, Value, intern::IStr};
+use crate::ast::{Loc, RegionContext, StorageType, Type, Value, intern::IStr};
 
+// TODO: move the region of enums, functions and constants here. Structs and globals
+// need one too, because the length of an array is an expression.
 #[derive(Debug)]
 pub struct Def {
+    /// The file that contains the definition, and every `Loc` inside it.
+    pub source_file: IStr,
     pub loc: Loc,
+    // TODO: represent the name of a member function `S::f` as two identifiers.
     pub name: IStr,
     pub kind: DefKind,
 }
@@ -47,10 +52,13 @@ pub struct AliasDef {
 
 #[derive(Debug)]
 pub struct FuncDef {
+    // TODO: store the names of the parameters, which the body refers to.
     pub param_types: Vec<Type>,
+    // TODO: cannot represent `void`, see `BasicType`.
     pub return_type: Type,
     pub region: RegionContext,
-    pub entry_block: BlockRef,
+    /// A `Block` op.
+    pub body: Value,
 }
 
 #[derive(Debug)]

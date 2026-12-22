@@ -1,7 +1,21 @@
 use std::collections::HashMap;
 
+use crate::ast::packed::Packed;
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IStr(u32);
+
+impl Packed for IStr {
+    const SIZE: usize = u32::SIZE;
+
+    fn read(bytes: &[u8]) -> Self {
+        IStr(u32::read(bytes))
+    }
+
+    fn write(self, out: &mut Vec<u8>) {
+        self.0.write(out);
+    }
+}
 
 pub struct StringInterner {
     // TODO: optimize storage
