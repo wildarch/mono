@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-use crate::ast::{IBytes, IStr, Loc, intern::StringInterner};
+use crate::ast::{
+    IBytes, IStr, Loc,
+    intern::{MAX_DEDUP_LEN, StringInterner},
+};
 
 macro_rules! token_kinds {
     (
@@ -307,7 +310,7 @@ impl<'s, 'i> Lexer<'s, 'i> {
         };
 
         if is_identifier_start(c) {
-            return Ok(self.lex_ident());
+            return self.lex_ident();
         } else if is_digit(c) || (c == b'.' && self.lookahead(1).is_some_and(is_digit)) {
             return self.lex_number();
         } else if c == b'\'' {
@@ -418,16 +421,23 @@ impl<'s, 'i> Lexer<'s, 'i> {
         Ok(())
     }
 
-    fn lex_ident(&mut self) -> Token {
+    fn lex_ident(&mut self) -> LexResult<Token> {
         let start = self.offset;
         while self.cur().is_some_and(is_identifier_continue) {
             self.eat();
         }
 
         let text = &self.source[start..self.offset];
+        // Longer identifiers would not be deduplicated, so equal ones would have different `IStr`s.
+        if text.len() > MAX_DEDUP_LEN {
+            return self.error(
+                start,
+                format!("identifier is longer than {MAX_DEDUP_LEN} characters"),
+            );
+        }
         let kind = TokenKind::keyword(text)
             .unwrap_or_else(|| TokenKind::Ident(self.strings.get_or_intern(text)));
-        self.token(start, kind)
+        Ok(self.token(start, kind))
     }
 
     /// Eats a sequence of digits, optionally separated by single underscores.
@@ -738,6 +748,18 @@ mod tests {
             ]
         );
         assert_eq!(strings.get(y), "y");
+    }
+
+    #[test]
+    fn identifier_length_limit() {
+        let mut strings = StringInterner::new();
+        let longest = "x".repeat(254);
+        let ident = literal_in(&longest, &mut strings).unwrap();
+        assert_eq!(literal_in(&longest, &mut strings), Ok(ident));
+        assert_eq!(
+            literal_in(&"x".repeat(255), &mut strings).unwrap_err(),
+            "0-255: identifier is longer than 254 characters"
+        );
     }
 
     #[test]

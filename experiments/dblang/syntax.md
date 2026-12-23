@@ -692,6 +692,8 @@ nondigit = "_" | "a".."z" | "A".."Z";
 digit = "0".."9";
 ```
 
+An identifier consists of at most 254 characters. A longer one is an error.
+
 ### Integer Literal
 ```
 int_lit = decimal_lit | hex_lit | binary_lit;

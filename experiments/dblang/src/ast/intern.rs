@@ -2,10 +2,14 @@ use std::hash::{BuildHasher, RandomState};
 
 use crate::ast::packed::Packed;
 
+/// An interned string.
+///
+/// Equal `IStr`s refer to equal strings. The converse only holds for strings of at most
+/// `MAX_DEDUP_LEN` bytes, because longer strings are not deduplicated.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IStr(u32);
 
-/// Interned bytes, which can be invalid UTF-8.
+/// Interned bytes, which can be invalid UTF-8. Equality works as for `IStr`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct IBytes(u32);
 
@@ -49,15 +53,32 @@ impl Packed for Option<IStr> {
 /// Marks an unused slot in `StringInterner::slots`. Never the offset of an entry.
 const EMPTY: u32 = u32::MAX;
 
+/// Strings longer than this many bytes are not deduplicated: every call to intern one adds a new
+/// entry. Long strings are rare, and duplicate long strings are even rarer, so little space is
+/// wasted. Having long strings in the hash table would make growing it expensive, because that
+/// rehashes every key.
+///
+/// The lexer rejects identifiers longer than this, so identifiers can be compared by their `IStr`.
+///
+/// This is also the longest length that is stored in a single byte, see `StringInterner::data`.
+pub const MAX_DEDUP_LEN: usize = 254;
+
+/// First byte of an entry longer than `MAX_DEDUP_LEN`.
+const LONG: u8 = u8::MAX;
+const _: () = assert!(MAX_DEDUP_LEN < LONG as usize);
+
 /// Interns strings and byte sequences, which share their storage.
+/// Those longer than `MAX_DEDUP_LEN` are stored, but not deduplicated.
 pub struct StringInterner {
-    /// Every entry is a native-endian `u32` length, followed by that many bytes.
+    /// Every entry is a length, followed by that many bytes. The length is a single byte if it is
+    /// at most `MAX_DEDUP_LEN`. Otherwise it is the byte `LONG`, followed by a native-endian `u32`.
     /// `IStr` and `IBytes` hold the offset of an entry.
     data: Vec<u8>,
-    /// Hash table with linear probing, containing the offsets of all entries.
+    /// Hash table with linear probing, containing the offsets of all entries of at most
+    /// `MAX_DEDUP_LEN` bytes.
     /// The length is zero or a power of two, and at least one slot is `EMPTY` if non-zero.
     slots: Vec<u32>,
-    /// Number of entries.
+    /// Number of entries in `slots`.
     len: usize,
     hasher: RandomState,
 }
@@ -81,6 +102,12 @@ impl StringInterner {
     }
 
     fn intern(&mut self, bytes: &[u8]) -> u32 {
+        if bytes.len() > MAX_DEDUP_LEN {
+            let len = u32::try_from(bytes.len()).expect("string too long");
+            let [a, b, c, d] = len.to_ne_bytes();
+            return self.push_entry(&[LONG, a, b, c, d], bytes);
+        }
+
         // Keep at least a quarter of the slots empty, so that probe sequences stay short.
         if self.len >= self.slots.len() / 4 * 3 {
             self.grow();
@@ -91,15 +118,21 @@ impl StringInterner {
             return self.slots[slot];
         }
 
+        let offset = self.push_entry(&[bytes.len() as u8], bytes);
+        self.slots[slot] = offset;
+        self.len += 1;
+        offset
+    }
+
+    /// Appends an entry to `data` and returns its offset, without adding it to `slots`.
+    /// `len` is the encoded length of `bytes`.
+    fn push_entry(&mut self, len: &[u8], bytes: &[u8]) -> u32 {
         let offset = u32::try_from(self.data.len())
             .ok()
             .filter(|&o| o != EMPTY)
             .expect("too much string data");
-        let len = u32::try_from(bytes.len()).expect("string too long");
-        self.data.extend_from_slice(&len.to_ne_bytes());
+        self.data.extend_from_slice(len);
         self.data.extend_from_slice(bytes);
-        self.slots[slot] = offset;
-        self.len += 1;
         offset
     }
 
@@ -123,9 +156,15 @@ impl StringInterner {
     }
 
     fn entry(&self, offset: u32) -> &[u8] {
-        let (len, rest) = self.data[offset as usize..]
-            .split_first_chunk()
+        let (&len, rest) = self.data[offset as usize..]
+            .split_first()
             .expect("offset refers to an entry");
+        if len != LONG {
+            return &rest[..len as usize];
+        }
+        let (len, rest) = rest
+            .split_first_chunk()
+            .expect("a long entry has a u32 length");
         &rest[..u32::from_ne_bytes(*len) as usize]
     }
 
@@ -170,5 +209,41 @@ mod tests {
             assert_eq!(strings.get_or_intern(input), id);
         }
         assert_eq!(strings.data.len(), data_len);
+    }
+
+    /// Lengths around the points where the encoding of the length changes.
+    #[test]
+    fn entry_sizes() {
+        for (len, header) in [
+            (0, 1),
+            (1, 1),
+            (254, 1),
+            (255, 5),
+            (256, 5),
+            (257, 5),
+            (70_000, 5),
+        ] {
+            let mut strings = StringInterner::new();
+            let input = "x".repeat(len);
+            let id = strings.get_or_intern(&input);
+            assert_eq!(strings.data.len(), header + len);
+            // Must not be affected by the entry after it.
+            let next = strings.get_or_intern("next");
+            assert_eq!(strings.get(id), input);
+            assert_eq!(strings.get(next), "next");
+        }
+    }
+
+    #[test]
+    fn long_strings_are_not_deduplicated() {
+        let mut strings = StringInterner::new();
+        let short = "x".repeat(MAX_DEDUP_LEN);
+        let long = "x".repeat(MAX_DEDUP_LEN + 1);
+        assert_eq!(strings.get_or_intern(&short), strings.get_or_intern(&short));
+        let (a, b) = (strings.get_or_intern(&long), strings.get_or_intern(&long));
+        assert_ne!(a, b);
+        assert_eq!(strings.get(a), long);
+        assert_eq!(strings.get(b), long);
+        assert_eq!(strings.len, 1);
     }
 }
