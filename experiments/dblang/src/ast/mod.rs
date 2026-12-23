@@ -10,6 +10,7 @@ pub mod intern;
 pub mod lexer;
 pub mod loc;
 pub mod packed;
+pub mod parser;
 pub mod r#type;
 
 use std::fmt;
@@ -40,7 +41,7 @@ impl Value {
 pub struct RegionContext {
     /// All ops, packed and stored unaligned. The layout of an op is:
     /// - tag: u8, identifies the kind of op
-    /// - loc: Loc
+    /// - loc: Loc, the full source range
     /// - the fields of the op, in the order of `ops.py`
     ///
     /// Unaligned reads are just as fast as aligned ones on modern x86, see:
