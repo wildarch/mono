@@ -136,7 +136,7 @@ EXPRESSIONS = [
         OpField("value", "bool"),
     ]),
     Op("StringLit", [
-        OpField("bytes", "u8", nary=True),  # decoded, including the zero byte at the end
+        OpField("bytes", "IBytes"),  # decoded, including the zero byte at the end
     ]),
     Op("NullLit"),
     Op("StructLit", [

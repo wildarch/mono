@@ -15,7 +15,7 @@ pub mod r#type;
 use std::fmt;
 
 pub use generated::*;
-pub use intern::IStr;
+pub use intern::{IBytes, IStr};
 pub use loc::Loc;
 pub use packed::List;
 use packed::Packed;
@@ -172,7 +172,8 @@ mod tests {
         let callee = r.build_name(loc(0), f);
         let one = r.build_i32_lit(loc(1), 1);
         let neg = r.build_neg(loc(2), one);
-        let string = r.build_string_lit(loc(3), b"a\0");
+        let bytes = strings.get_or_intern_bytes(b"a\0");
+        let string = r.build_string_lit(loc(3), bytes);
         let call = r.build_call(loc(4), callee, &[neg, string]);
         let let_typed = r.build_let(loc(5), x, Some(x_ptr), call);
         let null = r.build_null_lit(loc(6));
@@ -223,7 +224,7 @@ mod tests {
         let OpKind::StringLit(s) = r.op(string).kind() else {
             panic!("expected a string");
         };
-        assert_eq!(s.bytes().as_bytes(), b"a\0");
+        assert_eq!(s.bytes(), bytes);
     }
 
     #[test]
@@ -244,7 +245,8 @@ mod tests {
         r.build_float_lit(loc(0), 1.5);
         r.build_char_lit(loc(0), 255);
         r.build_bool_lit(loc(0), true);
-        r.build_string_lit(loc(0), &[]);
+        let bytes = StringInterner::new().get_or_intern_bytes(b"\0");
+        r.build_string_lit(loc(0), bytes);
         let kinds: Vec<_> = r.ops().map(|(_, op)| format!("{:?}", op.kind())).collect();
         assert_eq!(
             kinds,
@@ -254,7 +256,7 @@ mod tests {
                 "FloatLit(FloatLitOp { value: 1.5 })",
                 "CharLit(CharLitOp { value: 255 })",
                 "BoolLit(BoolLitOp { value: true })",
-                "StringLit(StringLitOp { bytes: [] })",
+                "StringLit(StringLitOp { bytes: IBytes(0) })",
             ]
         );
     }

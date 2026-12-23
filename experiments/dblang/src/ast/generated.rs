@@ -265,7 +265,7 @@ impl<'a> Operation<'a> {
             OpKind::FloatLit(_) => FloatLitOp::VALUE + <f64 as Packed>::SIZE,
             OpKind::CharLit(_) => CharLitOp::VALUE + <u8 as Packed>::SIZE,
             OpKind::BoolLit(_) => BoolLitOp::VALUE + <bool as Packed>::SIZE,
-            OpKind::StringLit(op) => StringLitOp::BYTES + op.bytes().packed_size(),
+            OpKind::StringLit(_) => StringLitOp::BYTES + <IBytes as Packed>::SIZE,
             OpKind::NullLit => HEADER_SIZE,
             OpKind::StructLit(op) => StructLitOp::INITS + op.inits().packed_size(),
             OpKind::FieldInit(_) => FieldInitOp::VALUE + <Value as Packed>::SIZE,
@@ -1015,8 +1015,8 @@ pub struct StringLitOp<'a>(Operation<'a>);
 impl<'a> StringLitOp<'a> {
     const BYTES: usize = HEADER_SIZE;
 
-    pub fn bytes(&self) -> List<'a, u8> {
-        self.0.read_list(Self::BYTES)
+    pub fn bytes(&self) -> IBytes {
+        self.0.read(Self::BYTES)
     }
 }
 
@@ -2108,9 +2108,9 @@ impl RegionContext {
         op
     }
 
-    pub fn build_string_lit(&mut self, loc: Loc, bytes: &[u8]) -> Value {
+    pub fn build_string_lit(&mut self, loc: Loc, bytes: IBytes) -> Value {
         let op = self.start_op(tag::STRING_LIT, loc);
-        List::write(bytes, &mut self.data);
+        bytes.write(&mut self.data);
         op
     }
 

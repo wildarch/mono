@@ -138,12 +138,6 @@ impl<'a, T: Packed> List<'a, T> {
     }
 }
 
-impl<'a> List<'a, u8> {
-    pub fn as_bytes(&self) -> &'a [u8] {
-        self.bytes
-    }
-}
-
 impl<T: Packed + fmt::Debug> fmt::Debug for List<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()

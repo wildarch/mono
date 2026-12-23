@@ -2,15 +2,17 @@
 
 use std::fmt;
 
-use crate::ast::{IStr, Loc, intern::StringInterner};
+use crate::ast::{IBytes, IStr, Loc, intern::StringInterner};
 
 macro_rules! token_kinds {
     (
+        payload { $($(#[$pattr:meta])* $pkind:ident($ptype:ty) => $pname:literal,)* }
         other { $($(#[$attr:meta])* $kind:ident => $name:literal,)* }
         keywords { $($kw:ident => $kw_name:literal, $kw_str:literal,)* }
     ) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[derive(Clone, Copy, Debug, PartialEq)]
         pub enum TokenKind {
+            $($(#[$pattr])* $pkind($ptype),)*
             $($(#[$attr])* $kind,)*
             $($kw,)*
         }
@@ -19,6 +21,7 @@ macro_rules! token_kinds {
             /// Name of the token kind, as used in debug and test output.
             pub fn name(self) -> &'static str {
                 match self {
+                    $(TokenKind::$pkind(_) => $pname,)*
                     $(TokenKind::$kind => $name,)*
                     $(TokenKind::$kw => $kw_name,)*
                 }
@@ -36,14 +39,18 @@ macro_rules! token_kinds {
 }
 
 token_kinds! {
+    payload {
+        Ident(IStr) => "IDENT",
+        /// Never negative: a minus sign is a separate token.
+        Int(u64) => "INT",
+        Float(f64) => "FLOAT",
+        /// The decoded bytes, including the zero byte at the end. These can be invalid UTF-8.
+        String(IBytes) => "STRING",
+        Char(u8) => "CHAR",
+    }
     other {
         /// The end of the input.
         Eof => "EOF",
-        Ident => "IDENT",
-        Int => "INT",
-        Float => "FLOAT",
-        String => "STRING",
-        Char => "CHAR",
         // Punctuation
         LParen => "LPAREN",         // (
         RParen => "RPAREN",         // )
@@ -150,8 +157,6 @@ impl fmt::Display for TokenKind {
 pub struct Token {
     pub loc: Loc,
     pub kind: TokenKind,
-    /// The name of an `Ident`, `None` for all other kinds.
-    pub name: Option<IStr>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,7 +261,7 @@ fn one_char_punct(c: u8) -> Option<TokenKind> {
     })
 }
 
-/// Produces the tokens of a source file. Identifiers are interned in `strings`.
+/// Produces the tokens of a source file. Identifiers and string literals are interned in `strings`.
 pub struct Lexer<'s, 'i> {
     source: &'s str,
     /// Always at a character boundary.
@@ -284,8 +289,7 @@ impl<'s, 'i> Lexer<'s, 'i> {
         self.strings
     }
 
-    /// The source text of `token`, including the quotes of a string or character literal.
-    /// Escape sequences are not decoded.
+    /// The source text of `token`, as written: literals are not decoded.
     pub fn text(&self, token: &Token) -> &'s str {
         &self.source[token.loc.start as usize..token.loc.end as usize]
     }
@@ -377,7 +381,6 @@ impl<'s, 'i> Lexer<'s, 'i> {
         Token {
             loc: self.loc_from(start),
             kind,
-            name: None,
         }
     }
 
@@ -422,13 +425,9 @@ impl<'s, 'i> Lexer<'s, 'i> {
         }
 
         let text = &self.source[start..self.offset];
-        match TokenKind::keyword(text) {
-            Some(keyword) => self.token(start, keyword),
-            None => Token {
-                name: Some(self.strings.get_or_intern(text)),
-                ..self.token(start, TokenKind::Ident)
-            },
-        }
+        let kind = TokenKind::keyword(text)
+            .unwrap_or_else(|| TokenKind::Ident(self.strings.get_or_intern(text)));
+        self.token(start, kind)
     }
 
     /// Eats a sequence of digits, optionally separated by single underscores.
@@ -456,9 +455,11 @@ impl<'s, 'i> Lexer<'s, 'i> {
     fn lex_number(&mut self) -> LexResult<Token> {
         let start = self.offset;
 
-        let mut kind = TokenKind::Int;
+        let mut radix = 10;
+        let mut is_float = false;
         if self.starts_with("0x") || self.starts_with("0X") {
             // hex notation, e.g. 0xDEADBEEF
+            radix = 16;
             self.eat();
             self.eat();
             if !self.eat_digit_seq(is_hex) {
@@ -466,6 +467,7 @@ impl<'s, 'i> Lexer<'s, 'i> {
             }
         } else if self.starts_with("0b") || self.starts_with("0B") {
             // binary notation, e.g. 0b1010
+            radix = 2;
             self.eat();
             self.eat();
             if !self.eat_digit_seq(is_binary) {
@@ -475,14 +477,14 @@ impl<'s, 'i> Lexer<'s, 'i> {
             let has_int_part = self.eat_digit_seq(is_digit);
             if self.try_eat(b'.') {
                 // float notation, e.g. 3.14, 1. or .5
-                kind = TokenKind::Float;
+                is_float = true;
                 let has_frac_part = self.eat_digit_seq(is_digit);
                 debug_assert!(has_int_part || has_frac_part);
             }
 
             if matches!(self.cur(), Some(b'e' | b'E')) {
                 // exponent, e.g. 1e9
-                kind = TokenKind::Float;
+                is_float = true;
                 self.eat();
                 if matches!(self.cur(), Some(b'+' | b'-')) {
                     self.eat();
@@ -493,10 +495,7 @@ impl<'s, 'i> Lexer<'s, 'i> {
                 }
             }
 
-            if kind == TokenKind::Int
-                && self.source.as_bytes()[start] == b'0'
-                && self.offset - start > 1
-            {
+            if !is_float && self.source.as_bytes()[start] == b'0' && self.offset - start > 1 {
                 return self.error(start, "decimal integer literal cannot start with '0'");
             }
         }
@@ -509,44 +508,71 @@ impl<'s, 'i> Lexer<'s, 'i> {
             );
         }
 
+        let digits = self.source[start..self.offset].replace('_', "");
+        let kind = if is_float {
+            TokenKind::Float(digits.parse().expect("the syntax was checked above"))
+        } else {
+            // Skip the 0x or 0b.
+            let digits = if radix == 10 { &digits } else { &digits[2..] };
+            // The syntax was checked above, so this can only overflow.
+            let Ok(value) = u64::from_str_radix(digits, radix) else {
+                return self.error(start, "value of integer literal does not fit in a u64");
+            };
+            TokenKind::Int(value)
+        };
         Ok(self.token(start, kind))
     }
 
-    fn eat_escape_seq(&mut self) -> LexResult<()> {
+    /// Returns the value of the escape sequence, or `None` if the literal ends after the
+    /// backslash. The caller must report that as an unterminated literal.
+    fn eat_escape_seq(&mut self) -> LexResult<Option<u8>> {
         debug_assert_eq!(self.cur(), Some(b'\\'));
         let start = self.offset;
         self.eat();
-        let c = match self.cur() {
-            // Reported by the caller as unterminated.
-            None | Some(b'\n') => return Ok(()),
-            Some(c) => c,
+        let Some(c) = self.cur().filter(|&c| c != b'\n') else {
+            return Ok(None);
         };
+        self.eat();
 
-        match c {
-            b'\'' | b'"' | b'?' | b'\\' | b'a' | b'b' | b'f' | b'n' | b'r' | b't' | b'v' => {
-                self.eat();
-                Ok(())
-            }
+        let value = match c {
+            b'\'' | b'"' | b'?' | b'\\' => c,
+            b'a' => 0x07,
+            b'b' => 0x08,
+            b'f' => 0x0C,
+            b'n' => b'\n',
+            b'r' => b'\r',
+            b't' => b'\t',
+            b'v' => 0x0B,
             b'x' => {
-                self.eat();
-                if !self.cur().is_some_and(is_hex) {
-                    return self.error(start, "expected hex digit in escape sequence");
-                }
-
+                let digits_start = self.offset;
                 while self.cur().is_some_and(is_hex) {
                     self.eat();
                 }
 
-                Ok(())
+                let digits = &self.source[digits_start..self.offset];
+                if digits.is_empty() {
+                    return self.error(start, "expected hex digit in escape sequence");
+                }
+                // Any number of digits is allowed, as long as the value fits.
+                let Ok(value) = u8::from_str_radix(digits, 16) else {
+                    return self.error(
+                        start,
+                        format!(
+                            "value of escape sequence '{}' does not fit in a u8",
+                            &self.source[start..self.offset]
+                        ),
+                    );
+                };
+                value
             }
             _ => {
-                self.eat();
-                self.error(
+                return self.error(
                     start,
                     format!("invalid escape sequence: {}", describe_char(c)),
-                )
+                );
             }
-        }
+        };
+        Ok(Some(value))
     }
 
     fn lex_char(&mut self) -> LexResult<Token> {
@@ -554,7 +580,7 @@ impl<'s, 'i> Lexer<'s, 'i> {
         let start = self.offset;
         self.eat();
 
-        match self.cur() {
+        let value = match self.cur() {
             None | Some(b'\n') => {
                 return self.error(start, "unterminated character literal");
             }
@@ -562,13 +588,19 @@ impl<'s, 'i> Lexer<'s, 'i> {
                 self.eat();
                 return self.error(start, "empty character literal");
             }
-            Some(b'\\') => self.eat_escape_seq()?,
+            Some(b'\\') => match self.eat_escape_seq()? {
+                Some(value) => value,
+                None => return self.error(start, "unterminated character literal"),
+            },
             Some(c) if !c.is_ascii() => {
                 self.eat();
                 return self.error(start, "non-ASCII character in character literal");
             }
-            Some(_) => self.eat(),
-        }
+            Some(c) => {
+                self.eat();
+                c
+            }
+        };
 
         if !self.try_eat(b'\'') {
             if matches!(self.cur(), None | Some(b'\n')) {
@@ -582,13 +614,14 @@ impl<'s, 'i> Lexer<'s, 'i> {
             );
         }
 
-        Ok(self.token(start, TokenKind::Char))
+        Ok(self.token(start, TokenKind::Char(value)))
     }
 
     fn lex_string(&mut self) -> LexResult<Token> {
         debug_assert_eq!(self.cur(), Some(b'"'));
         let start = self.offset;
         self.eat();
+        let mut bytes = Vec::new();
         loop {
             match self.cur() {
                 None | Some(b'\n') => {
@@ -596,10 +629,19 @@ impl<'s, 'i> Lexer<'s, 'i> {
                 }
                 Some(b'"') => {
                     self.eat();
-                    return Ok(self.token(start, TokenKind::String));
+                    bytes.push(0);
+                    let bytes = self.strings.get_or_intern_bytes(&bytes);
+                    return Ok(self.token(start, TokenKind::String(bytes)));
                 }
-                Some(b'\\') => self.eat_escape_seq()?,
-                Some(_) => self.eat(),
+                Some(b'\\') => match self.eat_escape_seq()? {
+                    Some(value) => bytes.push(value),
+                    None => return self.error(start, "unterminated string literal"),
+                },
+                Some(_) => {
+                    let char_start = self.offset;
+                    self.eat();
+                    bytes.extend_from_slice(&self.source.as_bytes()[char_start..self.offset]);
+                }
             }
         }
     }
@@ -632,7 +674,7 @@ mod tests {
     }
 
     fn fmt_loc(source: &str, loc: Loc) -> String {
-        let path = "experiments/dblang/parse/Lexer.test";
+        let path = "lexer.test";
         let (line, column) = line_col(source, loc.start);
         let (end_line, end_column) = line_col(source, loc.end);
         if line == end_line {
@@ -649,7 +691,7 @@ mod tests {
         let mut out = String::new();
         for token in &tokens {
             let mut text = lexer.text(token);
-            if matches!(token.kind, TokenKind::String | TokenKind::Char) {
+            if matches!(token.kind, TokenKind::String(_) | TokenKind::Char(_)) {
                 text = &text[1..text.len() - 1];
             }
             out += &format!("{}: {} '{text}'\n", fmt_loc(source, token.loc), token.kind);
@@ -660,13 +702,13 @@ mod tests {
         out
     }
 
-    /// Runs the golden tests of `parse::lexer`, which accepts the same tokens.
+    /// Runs the golden tests in `lexer.test`.
     #[test]
     fn golden() {
         let input_end = format!("\n{}\n", "-".repeat(80));
         let case_end = format!("{}\n", "=".repeat(80));
         let mut count = 0;
-        for case in include_str!("../parse/lexer.test").split_terminator(&case_end) {
+        for case in include_str!("lexer.test").split_terminator(&case_end) {
             let (input, expected) = case.split_once(&input_end).expect("missing separator");
             let input = format!("{input}\n");
             assert_eq!(run(&input), expected, "input:\n{input}");
@@ -683,8 +725,18 @@ mod tests {
         let (tokens, error) = lex(&mut lexer);
         assert_eq!(error, None);
         let y = lexer.strings().get_or_intern("y");
-        let names: Vec<_> = tokens.iter().map(|t| t.name).collect();
-        assert_eq!(names, [Some(x), None, Some(y), None, Some(x)]);
+        let string = lexer.strings().get_or_intern_bytes(b"x\0");
+        let kinds: Vec<_> = tokens.into_iter().map(|t| t.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                TokenKind::Ident(x),
+                TokenKind::Let,
+                TokenKind::Ident(y),
+                TokenKind::String(string),
+                TokenKind::Ident(x),
+            ]
+        );
         assert_eq!(strings.get(y), "y");
     }
 
@@ -720,5 +772,110 @@ mod tests {
             let token = lexer.next_token().unwrap();
             assert_eq!(lexer.text(&token), "x", "{source}");
         }
+    }
+
+    /// Lexes the only token in `source`. Errors are formatted as `start-end: message`.
+    fn literal(source: &str) -> Result<TokenKind, String> {
+        literal_in(source, &mut StringInterner::new())
+    }
+
+    fn literal_in(source: &str, strings: &mut StringInterner) -> Result<TokenKind, String> {
+        let mut lexer = Lexer::new(source, strings);
+        let token = lexer
+            .next_token()
+            .map_err(|e| format!("{}-{}: {e}", e.loc.start, e.loc.end))?;
+        assert_eq!(lexer.next_token().unwrap().kind, TokenKind::Eof);
+        Ok(token.kind)
+    }
+
+    #[test]
+    fn numbers() {
+        for (source, value) in [
+            ("0", 0),
+            ("1_000", 1000),
+            ("0xfF_00", 0xFF00),
+            ("0XA", 10),
+            ("0b1_01", 5),
+            ("0x00000000000000000001", 1),
+            ("18446744073709551615", u64::MAX),
+            ("0xFFFF_FFFF_FFFF_FFFF", u64::MAX),
+        ] {
+            assert_eq!(literal(source), Ok(TokenKind::Int(value)), "{source}");
+        }
+        for (source, value) in [
+            ("1.", 1.0),
+            (".5", 0.5),
+            ("1_0.2_5", 10.25),
+            ("0e0", 0.0),
+            ("1e3", 1000.0),
+            ("2.5E-1", 0.25),
+            ("1.e+2", 100.0),
+        ] {
+            assert_eq!(literal(source), Ok(TokenKind::Float(value)), "{source}");
+        }
+        for source in ["18446744073709551616", "0x1_0000_0000_0000_0000"] {
+            assert_eq!(
+                literal(source),
+                Err(format!(
+                    "0-{}: value of integer literal does not fit in a u64",
+                    source.len()
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn chars() {
+        for (source, value) in [
+            ("'x'", b'x'),
+            ("'\"'", b'"'),
+            (r"'\''", b'\''),
+            (r#"'\"'"#, b'"'),
+            (r"'\?'", b'?'),
+            (r"'\\'", b'\\'),
+            (r"'\a'", 0x07),
+            (r"'\b'", 0x08),
+            (r"'\f'", 0x0C),
+            (r"'\n'", 0x0A),
+            (r"'\r'", 0x0D),
+            (r"'\t'", 0x09),
+            (r"'\v'", 0x0B),
+            (r"'\x0'", 0x00),
+            (r"'\xfF'", 0xFF),
+            (r"'\x000041'", 0x41),
+        ] {
+            assert_eq!(literal(source), Ok(TokenKind::Char(value)), "{source}");
+        }
+    }
+
+    #[test]
+    fn strings() {
+        for (source, value) in [
+            (r#""""#, &b"\0"[..]),
+            (r#""a\"b""#, b"a\"b\0"),
+            (r#""\\n\\""#, b"\\n\\\0"),
+            // Other characters are encoded as UTF-8, but an escape is a single byte.
+            (r#""é\xe9""#, b"\xC3\xA9\xE9\0"),
+            // A hexadecimal escape ends at the first character that is not a hex digit.
+            (r#""\x41g\x42é""#, b"AgB\xC3\xA9\0"),
+        ] {
+            let mut strings = StringInterner::new();
+            let Ok(TokenKind::String(bytes)) = literal_in(source, &mut strings) else {
+                panic!("expected a string: {source}");
+            };
+            assert_eq!(strings.get_bytes(bytes), value, "{source}");
+        }
+    }
+
+    #[test]
+    fn hex_escape_out_of_range() {
+        assert_eq!(
+            literal(r"'\x141'").unwrap_err(),
+            r"1-6: value of escape sequence '\x141' does not fit in a u8"
+        );
+        assert_eq!(
+            literal(r#""é\x100""#).unwrap_err(),
+            r"3-8: value of escape sequence '\x100' does not fit in a u8"
+        );
     }
 }
