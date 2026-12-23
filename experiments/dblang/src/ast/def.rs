@@ -1,14 +1,16 @@
-use crate::ast::{Loc, RegionContext, StorageType, Type, Value, intern::IStr};
+use crate::ast::{Loc, LocType, RegionContext, StorageType, Type, Value, intern::IStr};
 
-// TODO: move the region of enums, functions and constants here. Structs and globals
-// need one too, because the length of an array is an expression.
 #[derive(Debug)]
 pub struct Def {
     /// The file that contains the definition, and every `Loc` inside it.
     pub source_file: IStr,
     pub loc: Loc,
-    // TODO: represent the name of a member function `S::f` as two identifiers.
+    /// The `S` of a member function `S::f`.
+    pub parent: Option<IStr>,
+    /// The `f` of a member function `S::f`.
     pub name: IStr,
+    /// Contains every `Value` in `kind`. Always empty for an alias.
+    pub region: RegionContext,
     pub kind: DefKind,
 }
 
@@ -42,29 +44,32 @@ pub struct EnumAlt {
 #[derive(Debug)]
 pub struct EnumDef {
     pub alts: Vec<EnumAlt>,
-    pub region: RegionContext,
 }
 
 #[derive(Debug)]
 pub struct AliasDef {
-    pub aliased: Type,
+    pub aliased: LocType,
+}
+
+#[derive(Debug)]
+pub struct FuncParam {
+    pub name: IStr,
+    pub typ: Type,
+    pub loc: Loc,
 }
 
 #[derive(Debug)]
 pub struct FuncDef {
-    // TODO: store the names of the parameters, which the body refers to.
-    pub param_types: Vec<Type>,
+    pub params: Vec<FuncParam>,
     /// `None` if the function returns nothing, also if this is written as `-> void`.
-    pub return_type: Option<Type>,
-    pub region: RegionContext,
+    pub return_type: Option<LocType>,
     /// A `Block` op.
     pub body: Value,
 }
 
 #[derive(Debug)]
 pub struct ConstDef {
-    pub typ: Type,
-    pub region: RegionContext,
+    pub typ: LocType,
     /// `None` until the value expression has been parsed.
     pub value: Option<Value>,
 }

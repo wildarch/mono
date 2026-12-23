@@ -1,24 +1,35 @@
 use std::collections::HashMap;
 
-use crate::ast::{IStr, packed::Packed};
+use crate::ast::{IStr, Loc, Value, packed::Packed};
 
-// TODO: store a loc, so that an error such as an unknown type can point at the type.
-// It must not take part in interning: the same function type can occur in many places.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Type {
     pub basic_type: BasicType,
     pub pointer_depth: u32,
 }
 
+/// A type that is written in a definition, outside of its region.
+///
+/// Ops store only a `Type`, to save space. Errors point at the op instead.
+///
+/// The loc is not part of `Type`, because it must not take part in interning: the
+/// same function type can occur in many places.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct LocType {
+    pub typ: Type,
+    /// The whole type, including any `*`. The types inside a function type have no
+    /// loc of their own.
+    pub loc: Loc,
+}
+
 #[derive(Debug)]
 pub enum StorageType {
-    Value(Type),
+    Value(LocType),
     /// `length` consecutive elements of type `elem_type`.
     Array {
-        elem_type: Type,
-        // TODO: the grammar allows any expression, so this should be a `Value`.
-        // The definition then needs a region, see `Def`.
-        length: usize,
+        elem_type: LocType,
+        /// Any expression, in the region of the definition that contains the type.
+        length: Value,
     },
 }
 
@@ -41,8 +52,13 @@ pub enum BasicType {
     F64,
     /// Only valid behind a pointer. A function that returns nothing has no return type instead.
     Void,
-    // TODO: support paths, e.g. `c::Point` for a type from an imported file.
-    Named(IStr),
+    /// A struct, enum or alias. A longer path is never a valid type: types cannot be
+    /// nested, and imports are not transitive.
+    Named {
+        /// The `c` of a type `c::Point` from an imported file.
+        import: Option<IStr>,
+        name: IStr,
+    },
     Function(FunctionTypeRef),
 }
 
@@ -56,9 +72,12 @@ pub struct FunctionTypeInfo {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionTypeRef(u32);
 
-/// Stored as a tag, followed by the index of a `Named` or `Function` type, or 0.
+/// Stored as a tag and two `u32`s:
+/// - `Named`: the name and the import
+/// - `Function`: the index of the function type and 0
+/// - other types: 0 and 0
 impl Packed for BasicType {
-    const SIZE: usize = u8::SIZE + u32::SIZE;
+    const SIZE: usize = u8::SIZE + 2 * u32::SIZE;
 
     fn read(bytes: &[u8]) -> Self {
         let index = u32::read(&bytes[u8::SIZE..]);
@@ -79,7 +98,10 @@ impl Packed for BasicType {
             13 => BasicType::F32,
             14 => BasicType::F64,
             15 => BasicType::Void,
-            16 => BasicType::Named(IStr::read(&bytes[u8::SIZE..])),
+            16 => BasicType::Named {
+                name: IStr::read(&bytes[u8::SIZE..]),
+                import: Option::<IStr>::read(&bytes[u8::SIZE + IStr::SIZE..]),
+            },
             17 => BasicType::Function(FunctionTypeRef(index)),
             t => panic!("invalid type tag {t}"),
         }
@@ -103,15 +125,17 @@ impl Packed for BasicType {
             BasicType::F32 => (13, 0),
             BasicType::F64 => (14, 0),
             BasicType::Void => (15, 0),
-            BasicType::Named(name) => {
+            BasicType::Named { import, name } => {
                 16u8.write(out);
                 name.write(out);
+                import.write(out);
                 return;
             }
             BasicType::Function(f) => (17, f.0),
         };
         tag.write(out);
         index.write(out);
+        0u32.write(out);
     }
 }
 

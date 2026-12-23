@@ -18,7 +18,7 @@ pub use intern::IStr;
 pub use loc::Loc;
 pub use packed::List;
 use packed::Packed;
-pub use r#type::{StorageType, Type};
+pub use r#type::{LocType, StorageType, Type};
 
 /// Refers to an op by its byte offset into the `data` of a `RegionContext`.
 ///
@@ -155,11 +155,16 @@ mod tests {
         }
     }
 
+    fn named(import: Option<IStr>, name: IStr) -> BasicType {
+        BasicType::Named { import, name }
+    }
+
     /// Ops of different sizes are found again, with their fields and locs.
     #[test]
     fn walk_ops() {
         let mut strings = StringInterner::new();
         let (f, x) = (strings.get_or_intern("f"), strings.get_or_intern("x"));
+        let x_ptr = typ(named(None, x), 1);
         let mut r = RegionContext::new();
 
         // { let x: *x = f(-1, "a"); let x = null; return; }
@@ -168,7 +173,7 @@ mod tests {
         let neg = r.build_neg(loc(2), one);
         let string = r.build_string_lit(loc(3), b"a\0");
         let call = r.build_call(loc(4), callee, &[neg, string]);
-        let let_typed = r.build_let(loc(5), x, Some(typ(BasicType::Named(x), 1)), call);
+        let let_typed = r.build_let(loc(5), x, Some(x_ptr), call);
         let null = r.build_null_lit(loc(6));
         let let_untyped = r.build_let(loc(7), x, None, null);
         let ret = r.build_return(loc(8), None);
@@ -202,7 +207,7 @@ mod tests {
             panic!("expected a let");
         };
         assert_eq!(l.name(), x);
-        assert_eq!(l.typ(), Some(typ(BasicType::Named(x), 1)));
+        assert_eq!(l.typ(), Some(x_ptr));
         assert_eq!(l.init(), call);
         let OpKind::Let(l) = r.op(let_untyped).kind() else {
             panic!("expected a let");
@@ -257,7 +262,7 @@ mod tests {
     fn types() {
         let mut strings = StringInterner::new();
         let mut functions = r#type::ComplexTypeStorage::new();
-        strings.get_or_intern("a");
+        let (a, b) = (strings.get_or_intern("a"), strings.get_or_intern("b"));
         functions.get_or_intern_func(&r#type::FunctionTypeInfo {
             inputs: Box::new([]),
             output: None,
@@ -283,7 +288,9 @@ mod tests {
             BasicType::F32,
             BasicType::F64,
             BasicType::Void,
-            BasicType::Named(strings.get_or_intern("b")),
+            named(None, b),
+            named(Some(a), b),
+            named(Some(b), a),
             BasicType::Function(function),
         ];
         for (depth, basic_type) in basic_types.into_iter().enumerate() {
