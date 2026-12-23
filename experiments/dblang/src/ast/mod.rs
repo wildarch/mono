@@ -7,6 +7,7 @@
 pub mod def;
 mod generated;
 pub mod intern;
+pub mod lexer;
 pub mod loc;
 pub mod packed;
 pub mod r#type;

@@ -58,4 +58,8 @@ impl StringInterner {
         self.map.insert(s.to_string(), istr);
         istr
     }
+
+    pub fn get(&self, s: IStr) -> &str {
+        &self.data[s.0 as usize]
+    }
 }
