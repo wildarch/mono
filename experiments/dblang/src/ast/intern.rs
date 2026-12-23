@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::hash::{BuildHasher, RandomState};
 
 use crate::ast::packed::Packed;
 
@@ -46,18 +46,29 @@ impl Packed for Option<IStr> {
     }
 }
 
+/// Marks an unused slot in `StringInterner::slots`. Never the offset of an entry.
+const EMPTY: u32 = u32::MAX;
+
 /// Interns strings and byte sequences, which share their storage.
 pub struct StringInterner {
-    // TODO: optimize storage
-    data: Vec<Box<[u8]>>,
-    map: HashMap<Box<[u8]>, u32>,
+    /// Every entry is a native-endian `u32` length, followed by that many bytes.
+    /// `IStr` and `IBytes` hold the offset of an entry.
+    data: Vec<u8>,
+    /// Hash table with linear probing, containing the offsets of all entries.
+    /// The length is zero or a power of two, and at least one slot is `EMPTY` if non-zero.
+    slots: Vec<u32>,
+    /// Number of entries.
+    len: usize,
+    hasher: RandomState,
 }
 
 impl StringInterner {
     pub fn new() -> Self {
         StringInterner {
             data: Vec::new(),
-            map: HashMap::new(),
+            slots: Vec::new(),
+            len: 0,
+            hasher: RandomState::new(),
         }
     }
 
@@ -70,25 +81,60 @@ impl StringInterner {
     }
 
     fn intern(&mut self, bytes: &[u8]) -> u32 {
-        if let Some(index) = self.map.get(bytes) {
-            return *index;
+        // Keep at least a quarter of the slots empty, so that probe sequences stay short.
+        if self.len >= self.slots.len() / 4 * 3 {
+            self.grow();
         }
 
-        let index = u32::try_from(self.data.len())
+        let slot = self.find_slot(bytes);
+        if self.slots[slot] != EMPTY {
+            return self.slots[slot];
+        }
+
+        let offset = u32::try_from(self.data.len())
             .ok()
-            .filter(|&i| i != u32::MAX)
-            .expect("too many strings");
-        self.data.push(bytes.into());
-        self.map.insert(bytes.into(), index);
-        index
+            .filter(|&o| o != EMPTY)
+            .expect("too much string data");
+        let len = u32::try_from(bytes.len()).expect("string too long");
+        self.data.extend_from_slice(&len.to_ne_bytes());
+        self.data.extend_from_slice(bytes);
+        self.slots[slot] = offset;
+        self.len += 1;
+        offset
+    }
+
+    /// Returns the slot containing `bytes`, or the empty slot where it should be inserted.
+    fn find_slot(&self, bytes: &[u8]) -> usize {
+        let mask = self.slots.len() - 1;
+        let mut slot = self.hasher.hash_one(bytes) as usize & mask;
+        while self.slots[slot] != EMPTY && self.entry(self.slots[slot]) != bytes {
+            slot = (slot + 1) & mask;
+        }
+        slot
+    }
+
+    fn grow(&mut self) {
+        let capacity = (self.slots.len() * 2).max(16);
+        let old = std::mem::replace(&mut self.slots, vec![EMPTY; capacity]);
+        for offset in old.into_iter().filter(|&o| o != EMPTY) {
+            let slot = self.find_slot(self.entry(offset));
+            self.slots[slot] = offset;
+        }
+    }
+
+    fn entry(&self, offset: u32) -> &[u8] {
+        let (len, rest) = self.data[offset as usize..]
+            .split_first_chunk()
+            .expect("offset refers to an entry");
+        &rest[..u32::from_ne_bytes(*len) as usize]
     }
 
     pub fn get(&self, s: IStr) -> &str {
-        str::from_utf8(&self.data[s.0 as usize]).expect("an IStr is only created from a str")
+        str::from_utf8(self.entry(s.0)).expect("an IStr is only created from a str")
     }
 
     pub fn get_bytes(&self, b: IBytes) -> &[u8] {
-        &self.data[b.0 as usize]
+        self.entry(b.0)
     }
 }
 
@@ -108,5 +154,21 @@ mod tests {
         assert_eq!(strings.get(a), "é");
         assert_eq!(strings.get_bytes(same), "é".as_bytes());
         assert_eq!(strings.get_bytes(invalid), b"\xE9\0");
+    }
+
+    #[test]
+    fn many_strings() {
+        let mut strings = StringInterner::new();
+        // Starts with the empty string.
+        let inputs: Vec<String> = (0..1000)
+            .map(|i| "x".repeat(i % 7) + &i.to_string()[1..])
+            .collect();
+        let ids: Vec<IStr> = inputs.iter().map(|s| strings.get_or_intern(s)).collect();
+        let data_len = strings.data.len();
+        for (input, &id) in inputs.iter().zip(&ids) {
+            assert_eq!(strings.get(id), input);
+            assert_eq!(strings.get_or_intern(input), id);
+        }
+        assert_eq!(strings.data.len(), data_len);
     }
 }
